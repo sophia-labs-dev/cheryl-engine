@@ -185,7 +185,8 @@ TEST(DemoConsoleCoexistence, DefaultToggleCancelsEarlierAndLaterNativeEffectsInB
     const auto source = routed.image_source();
     EXPECT_FALSE(routed.route({native_left(rml_reset, press), native_left(rml_reset, release),
         native_left(tgui_reset, press), native_left(tgui_reset, release), native_left(rml_image, press), native_left(rml_image, release),
-        native_left(tgui_image, press), native_left(tgui_image, release), native_key(KeyboardKey::GraveAccent)}));
+        native_left(tgui_image, press), native_left(tgui_image, release), native_key(KeyboardKey::GraveAccent),
+        native_key(KeyboardKey::GraveAccent, release)}));
     ASSERT_TRUE(routed.view->visible());
     routed.expect_no_resets();
     EXPECT_EQ(routed.image_source(), source);
@@ -225,6 +226,7 @@ TEST(DemoConsoleCoexistence, HotkeyOrderDrainsOldEpochWithoutFeedingNewFields) {
     EXPECT_EQ(batch->records.back().focus_epoch, old->epoch);
     routed.route({Events::Text{U'n'}});
     EXPECT_EQ(routed.tgui_field()->getText(), "apn");
+    routed.route({native_key(KeyboardKey::GraveAccent, release)});
     routed.route({native_key(KeyboardKey::F4)});
     routed.route({Events::Text{U'b'}, native_key(KeyboardKey::F2), Events::Text{U'x'}, native_key(KeyboardKey::F4),
                   Events::Text{U'y'}, native_key(KeyboardKey::GraveAccent), Events::Text{U'z'}});
@@ -374,13 +376,14 @@ TEST(DemoConsoleCoexistence, HeldKeysModifiersAndOldLeftGesturesObserveRealRelea
 TEST(DemoConsoleCoexistence, HeldConsoleButtonCannotSubmitAfterCloseAndReopen) {
     DualConsole routed;
     ASSERT_NO_FATAL_FAILURE(routed.prove_controls());
-    routed.route({native_key(KeyboardKey::GraveAccent)});
+    routed.route({native_key(KeyboardKey::GraveAccent), native_key(KeyboardKey::GraveAccent, release)});
     routed.console_field().SetValue("set practice.heal_price 99");
     const auto submit = routed.point(*routed.console->GetElementById("console-submit"));
     const auto price = routed.practice.host->price();
     routed.route({native_left(submit, press)});
     ASSERT_TRUE(routed.model.entries().empty());
-    routed.route({native_key(KeyboardKey::GraveAccent), native_key(KeyboardKey::GraveAccent)});
+    routed.route({native_key(KeyboardKey::GraveAccent), native_key(KeyboardKey::GraveAccent, release),
+                  native_key(KeyboardKey::GraveAccent), native_key(KeyboardKey::GraveAccent, release)});
     ASSERT_TRUE(routed.view->visible());
     EXPECT_FALSE(routed.route({native_left(submit, release)}));
     routed.model.pump();
@@ -400,7 +403,7 @@ TEST(DemoConsoleCoexistence, NativeCloseOutsideAndEscapeCancelUnderlyingEffects)
     for (int mode = 0; mode < 3; ++mode) {
         SCOPED_TRACE(mode);
         routed.route({native_key(KeyboardKey::Escape)});
-        routed.route({native_key(KeyboardKey::GraveAccent)});
+        routed.route({native_key(KeyboardKey::GraveAccent), native_key(KeyboardKey::GraveAccent, release)});
         ASSERT_TRUE(routed.view->visible());
         if (mode == 0) {
             auto* close = routed.console->GetElementById("console-close");
@@ -433,7 +436,7 @@ TEST(DemoConsoleCoexistence, NativeCloseOutsideAndEscapeCancelUnderlyingEffects)
 TEST(DemoConsoleCoexistence, PreemptionAndIndependentZeroExtentsCancelWithoutReplay) {
     DualConsole routed;
     ASSERT_NO_FATAL_FAILURE(routed.prove_controls());
-    routed.route({native_key(KeyboardKey::GraveAccent), native_key(KeyboardKey::W)});
+    routed.route({native_key(KeyboardKey::GraveAccent), native_key(KeyboardKey::GraveAccent, release), native_key(KeyboardKey::W)});
     const auto old = routed.input.emit({Events::Text{U'x'}});
     auto successor = routed.input.routing().focus(99);
     EXPECT_FALSE(routed.drain(*old));
@@ -453,7 +456,7 @@ TEST(DemoConsoleCoexistence, PreemptionAndIndependentZeroExtentsCancelWithoutRep
     const auto rml_reset = routed.rml_reset();
     const auto tgui_reset = routed.point(routed.tgui_reset());
     for (const auto& [logical, framebuffer] : extents) {
-        routed.route({native_key(KeyboardKey::GraveAccent), native_key(KeyboardKey::S)});
+        routed.route({native_key(KeyboardKey::GraveAccent), native_key(KeyboardKey::GraveAccent, release), native_key(KeyboardKey::S)});
         ASSERT_TRUE(routed.view->visible());
         routed.set_view(logical, framebuffer);
         ASSERT_FALSE(DemoUiRouting::drawable(logical, framebuffer));
