@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cave.h"
+#include "world-limits.h"
 
 namespace ProcGen {
     using Height = std::int32_t;
@@ -13,7 +14,7 @@ namespace ProcGen {
     template <class T> using ElevationResult = std::expected<T, ElevationFailure>;
     [[nodiscard]] CE_GENERATION_API std::string_view elevation_reason_text(ElevationReason reason);
     inline constexpr Index elevation_max_spacing = 4096;
-    inline constexpr CaveBudgets elevation_hard_limits{65'536, 2 * 1024 * 1024, 10'000'000};
+    inline constexpr CaveBudgets elevation_hard_limits{world_max_cells, 8 * 1024 * 1024, 16'000'000};
     inline constexpr std::uint64_t elevation_lattice_stage = 0x656c65766174696f;
     struct ElevationConfiguration {
         Index spacing = 4;             // integer lattice pitch along both axes, in [1,4096] cells

@@ -32,7 +32,7 @@ namespace ProcGen {
     struct RegionalBudgets {
         Index cells, field_values, storage_bytes, work, ticks, substeps_per_tick, snapshots;
     };
-    inline constexpr RegionalBudgets regional_hard_limits{16384, 4'000'000, 32 * 1024 * 1024, 100'000'000, 10, 64, 4};
+    inline constexpr RegionalBudgets regional_hard_limits{world_max_cells, 64'000'000, 512 * 1024 * 1024, 4'000'000'000, 10, 64, 4};
     struct SoilCell {
         // Whole horizontal-cell area depths. Explicit parameters, no soil inferred
         // from U10 fill, U11 catchments, elevation or a water-colour threshold.

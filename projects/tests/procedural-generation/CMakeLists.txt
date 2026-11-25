@@ -138,13 +138,16 @@ add_executable(procgen-regional-tests regional-tests.cpp allocation-denial.cpp)
 target_link_libraries(procgen-regional-tests PRIVATE procgen-private procgen-checks)
 add_executable(procgen-regional-consumer regional-consumer.cpp)
 target_link_libraries(procgen-regional-consumer PRIVATE procgen-private procgen-checks)
+add_executable(procgen-large-world-tests large-world-tests.cpp)
+target_link_libraries(procgen-large-world-tests PRIVATE procgen-private)
 
 foreach(target IN ITEMS procgen-private procgen-checks procgen-tests procgen-consumer procgen-cave-tests procgen-cave-consumer
                         procgen-clearance-tests procgen-clearance-consumer procgen-tunnel-tests procgen-tunnel-consumer procgen-dungeon-tests procgen-dungeon-consumer
                         procgen-elevation-tests procgen-elevation-consumer procgen-drainage-tests procgen-drainage-consumer
                         procgen-spill-tests procgen-spill-consumer procgen-channel-tests procgen-channel-consumer
                         procgen-climate-tests procgen-climate-consumer
-                        procgen-moisture-tests procgen-moisture-consumer procgen-weather-tests procgen-weather-consumer procgen-regional-tests procgen-regional-consumer)
+                        procgen-moisture-tests procgen-moisture-consumer procgen-weather-tests procgen-weather-consumer procgen-regional-tests procgen-regional-consumer
+                        procgen-large-world-tests)
     target_compile_features(${target} PRIVATE cxx_std_23)
     set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
     if(MSVC)
@@ -275,6 +278,8 @@ foreach(case IN ITEMS regional_soil regional_drying regional_supply regional_res
 endforeach()
 add_test(NAME procgen.regional_consumer COMMAND procgen-regional-consumer)
 set_tests_properties(procgen.regional_consumer PROPERTIES TIMEOUT 30)
+add_test(NAME procgen.large_world COMMAND procgen-large-world-tests)
+set_tests_properties(procgen.large_world PROPERTIES TIMEOUT 180)
 
 # Standalone U16 pre-migration witness. Never substitutes for engine-backed
 # runtime acceptance; kept opt-in so the Debug/UBSan cache stays unchanged.

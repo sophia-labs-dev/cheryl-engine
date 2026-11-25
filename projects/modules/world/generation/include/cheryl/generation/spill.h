@@ -28,7 +28,7 @@ namespace ProcGen {
         Index cells, storage_bytes, work, queue_entries, queue_pushes;
         bool operator==(const SpillBudgets&) const = default;
     };
-    inline constexpr SpillBudgets spill_hard_limits{65'536, 4 * 1024 * 1024, 8'000'000, 65'536, 65'536};
+    inline constexpr SpillBudgets spill_hard_limits{world_max_cells, 32 * 1024 * 1024, 64'000'000, world_max_cells, world_max_cells};
     enum class SpillAlgorithm : std::uint32_t { priority_flood = 1 };
     struct SpillOptions {
         SpillAlgorithm algorithm = SpillAlgorithm::priority_flood;
@@ -80,10 +80,10 @@ namespace ProcGen {
         [[nodiscard]] SpillMeasurements measurements() const { return measured_; }
         [[nodiscard]] SpillUsage usage() const { return usage_; }
     };
-    // Q=min(queue_entries,C). Requested peak12288+40*C+8*Q, not RSS; fixed includes
-    // 8192 outlet validation bits and metadata. Nonempty distinct outlets required;
+    // Q=min(queue_entries,C), W=max(1024,ceil(C/64)); peak4096+8*W+40*C+8*Q,
+    // not RSS. The first 1024 validation words stay inline. Distinct outlets required;
     // Q>=outlet_count is necessary, not a guarantee the frontier will fit.
-    // Minimum1024+12*C+Q; actual adds heap_extra_work (replacement/comparison/swap).
+    // Minimum W+12*C+Q; actual adds heap_extra_work (replacement/comparison/swap).
     // Finite upper adds C+5*C*ceil(log2(Q)). Maximum volume=C*(2^32-1), checked.
     [[nodiscard]] CE_GENERATION_API SpillResult<SpillRequirements> spill_requirements(const Domain&, Index outlet_count, Index queue_entries);
     // Reuses only U9's synchronous Domain/heights/outlets VIEW. U10 requires >=1

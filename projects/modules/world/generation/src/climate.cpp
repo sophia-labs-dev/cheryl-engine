@@ -86,8 +86,8 @@ namespace ProcGen {
                 f.tick_metres > 1000 || !within(f.datum_metres, -12'000, 12'000) || !within(f.centre_latitude_degrees, -90, 90) ||
                 !within(f.centre_longitude_degrees, -180, 180) || (f.north != RowNorth::increasing && f.north != RowNorth::decreasing))
                 fail(FailureKind::invalid_input, ClimateReason::frame);
-            if (std::abs(f.centre_latitude_degrees) > 60 || static_cast<double>(d.extents()[0]) * f.dx_metres > 256'000 ||
-                static_cast<double>(d.extents()[1]) * f.dy_metres > 256'000)
+            if (std::abs(f.centre_latitude_degrees) > 60 || static_cast<double>(d.extents()[0]) * f.dx_metres > regional_max_extent_metres ||
+                static_cast<double>(d.extents()[1]) * f.dy_metres > regional_max_extent_metres)
                 fail(FailureKind::unsupported, ClimateReason::projection);
             calendar_ok(c.calendar);
             const auto& m = c.model;
@@ -191,8 +191,8 @@ namespace ProcGen {
             const auto req = needed(input.domain);
             if (input.heights.size() != req.cells || input.surface.size() != req.cells)
                 fail(FailureKind::invalid_input, ClimateReason::shape);
-            if (req.cells > std::min(budgets.cells, climate_hard_limits.cells) || input.domain.extents()[0] > 128 ||
-                input.domain.extents()[1] > 128)
+            if (req.cells > std::min(budgets.cells, climate_hard_limits.cells) || input.domain.extents()[0] > regional_max_axis ||
+                input.domain.extents()[1] > regional_max_axis)
                 fail(FailureKind::budget_refused, ClimateReason::cells);
             if (req.storage_bytes > std::min(budgets.storage_bytes, climate_hard_limits.storage_bytes))
                 fail(FailureKind::budget_refused, ClimateReason::storage);

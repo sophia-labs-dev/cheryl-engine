@@ -58,7 +58,8 @@ namespace ProcGen {
             return {c, ef, nf, inner, start, advance, add(64, mul(8, c))};
         }
         void admit(const MoistureRequirements& r, MoistureBudgets b, bool advance, Index minimum_work, const Domain& d) {
-            if (r.cells > std::min(b.cells, moisture_hard_limits.cells) || d.extents()[0] > 128 || d.extents()[1] > 128)
+            if (r.cells > std::min(b.cells, moisture_hard_limits.cells) || d.extents()[0] > regional_max_axis ||
+                d.extents()[1] > regional_max_axis)
                 fail(FailureKind::budget_refused, MoistureReason::cells);
             if ((advance ? r.advance_storage_bytes : r.start_storage_bytes) > std::min(b.storage_bytes, moisture_hard_limits.storage_bytes))
                 fail(FailureKind::budget_refused, MoistureReason::storage);

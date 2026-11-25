@@ -44,7 +44,9 @@ namespace ProcGen {
         Index cells, nodes, edges, path_points, storage_bytes, work;
         bool operator==(const ChannelBudgets&) const = default;
     };
-    inline constexpr ChannelBudgets channel_hard_limits{65'536, 65'536, 65'535, 131'070, 12 * 1024 * 1024, 2'000'000};
+    inline constexpr ChannelBudgets channel_hard_limits{
+        world_max_cells, world_max_cells, world_max_cells - 1, 2 * (world_max_cells - 1), 96 * 1024 * 1024, 16'000'000
+    };
     enum class ChannelAlgorithm : std::uint32_t { threshold_runs = 1 };
     struct ChannelOptions {
         ChannelAlgorithm algorithm = ChannelAlgorithm::threshold_runs;
@@ -119,9 +121,10 @@ namespace ProcGen {
         [[nodiscard]] ChannelMeasurements measurements() const { return measured_; }
         [[nodiscard]] ChannelUsage usage() const { return usage_; }
     };
-    // Base12288+66*C includes owned routing/units/mask and rank/map/degree scratch.
+    // W=max(1024,ceil(C/64)); base4096+8*W+66*C includes validation words,
+    // owned routing/units/mask and rank/map/degree scratch. First 1024 words inline.
     // Actual peak adds16*N+40*E+8*P. Excludes prior inputs/runtime overhead, not RSS.
-    // Known minimum work1024+14*C-O; exact adds2*L+3*N+2*E+2*P.
+    // Known minimum work W+14*C-O; exact adds2*L+3*N+2*E+2*P.
     [[nodiscard]] CE_GENERATION_API ChannelResult<ChannelRequirements> channel_requirements(const Domain&, Index outlet_count);
     // Positive threshold, inclusive units>=threshold. Above total cells is empty
     // success. Counts strictly increase downstream, so selected chains reach

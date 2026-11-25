@@ -2,6 +2,7 @@
 #include "detail/copy-metrics.h"
 
 #include "elevation.h"
+#include "world-limits.h"
 
 #include <limits>
 
@@ -88,7 +89,7 @@ namespace ProcGen {
         std::span<const ClimateSurface> surface;
         ClimateRevision revision;
     };
-    inline constexpr CaveBudgets climate_hard_limits{16'384, 8 * 1024 * 1024, 2'000'000};
+    inline constexpr CaveBudgets climate_hard_limits{world_max_cells, 128 * 1024 * 1024, 32'000'000};
     inline constexpr Index climate_fixed_storage = 8192;
     struct ClimateRequirements {
         Index cells, storage_bytes, work;
@@ -163,7 +164,7 @@ namespace ProcGen {
     [[nodiscard]] CE_GENERATION_API ClimateResult<ClimateRequirements> climate_requirements(const Domain&);
     // Regional equirectangular tangent approximation on sphere R=6371000m.
     // Cell centres symmetric around stated centre; axis0 east, row sign explicit.
-    // Width/height<=128, whole footprint<=256km each axis; centre latitude<=60deg,
+    // Width/height<=regional_max_axis, whole footprint<=256km each axis; centre latitude<=60deg,
     // all samples<=65deg, no dateline crossing. dx/dy[1,10000]m; positive tick<=1000m;
     // transformed z/datum within[-12000,12000]m; |slopes|<=10. No global projection.
     // Invalid scalar/array values checked before cell allocation. All failure

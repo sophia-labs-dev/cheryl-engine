@@ -11,7 +11,7 @@ namespace ProcGen {
     };
     template <class T> using DrainageResult = std::expected<T, DrainageFailure>;
     [[nodiscard]] CE_GENERATION_API std::string_view drainage_reason_text(DrainageReason reason);
-    inline constexpr CaveBudgets drainage_hard_limits{65'536, 4 * 1024 * 1024, 2'000'000};
+    inline constexpr CaveBudgets drainage_hard_limits{world_max_cells, 32 * 1024 * 1024, 16'000'000};
     inline constexpr Index no_receiver = UINT64_MAX;
     inline constexpr Index drainage_fixed_storage = fixed_storage_allowance + 8192;
     enum class DrainageAlgorithm : std::uint32_t { steepest_cardinal = 1 };
@@ -79,10 +79,10 @@ namespace ProcGen {
         [[nodiscard]] DrainageMeasurements measurements() const { return measured_; }
         [[nodiscard]] Index work() const { return work_; }
     };
-    // Payload: 12288 fixed bytes (8192 outlet-validation bitset + metadata),
-    // C*(sizeof(DrainageCell)+4 source+4 indegree+8 queue) = 12288+48*C here.
+    // W=max(1024,ceil(C/64)) validation words; payload 4096+8*W+48*C bytes.
+    // The first 1024 words stay inline, preserving small-world storage/accounting.
     // Excludes allocator/runtime overhead and preexisting caller data, not RSS.
-    // Minimum work=1024+13*C-2*O; actual adds 2*links; finite upper adds 2*(C-O).
+    // Minimum work=W+13*C-2*O; actual adds 2*links; finite upper adds 2*(C-O).
     [[nodiscard]] CE_GENERATION_API DrainageResult<DrainageRequirements> drainage_requirements(const Domain& domain, Index outlet_count);
     // V1: explicit outlets stop regardless of slope. Otherwise choose a strictly
     // lower cardinal neighbor of greatest original-height drop; equal drops pick

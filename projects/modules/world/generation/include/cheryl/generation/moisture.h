@@ -54,7 +54,7 @@ namespace ProcGen {
         Index cells, storage_bytes, work, ticks, substeps_per_tick;
         bool operator==(const MoistureBudgets&) const = default;
     };
-    inline constexpr MoistureBudgets moisture_hard_limits{16'384, 16 * 1024 * 1024, 100'000'000, 10, 64};
+    inline constexpr MoistureBudgets moisture_hard_limits{world_max_cells, 256 * 1024 * 1024, 4'000'000'000, 10, 64};
     inline constexpr Index moisture_fixed_storage = 16'384;
     struct MoistureRequirements {
         Index cells, east_faces, north_faces, interior_faces, start_storage_bytes, advance_storage_bytes, start_work;

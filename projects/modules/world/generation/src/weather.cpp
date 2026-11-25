@@ -47,7 +47,8 @@ namespace ProcGen {
             };
         }
         void admit(const Domain& d, const WeatherRequirements& r, MoistureBudgets b, bool advancing, Index minimum) {
-            if (r.cells > std::min(b.cells, weather_hard_limits.cells) || d.extents()[0] > 128 || d.extents()[1] > 128)
+            if (r.cells > std::min(b.cells, weather_hard_limits.cells) || d.extents()[0] > regional_max_axis ||
+                d.extents()[1] > regional_max_axis)
                 fail(FailureKind::budget_refused, WeatherReason::cells);
             if ((advancing ? r.advance_storage_bytes : r.start_storage_bytes) >
                 std::min(b.storage_bytes, weather_hard_limits.storage_bytes))

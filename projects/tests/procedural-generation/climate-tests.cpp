@@ -465,7 +465,7 @@ namespace {
             CHECK(same(held, copy));
             CHECK(f.heights == std::vector<Height>(9, 0));
         }
-        auto over = fixture(129, 1);
+        auto over = fixture(regional_max_axis + 1, 1);
         error_is(derive_climate(over.input(), c, 0, budget), FailureKind::budget_refused, ClimateReason::cells);
         auto huge = Domain::checked(std::array<Index, 2>{std::numeric_limits<Index>::max(), 1}).value();
         error_is(climate_requirements(huge), FailureKind::invalid_input, ClimateReason::overflow);

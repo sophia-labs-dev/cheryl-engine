@@ -1,4 +1,5 @@
 #include "drainage.h"
+#include "outlet-bitset.h"
 
 #include <algorithm>
 #include <limits>
@@ -42,9 +43,11 @@ namespace ProcGen {
                 cells > std::vector<Index>{}.max_size() || cells > std::vector<std::uint32_t>{}.max_size()) {
                 fail(FailureKind::invalid_input, DrainageReason::overflow);
             }
-            const auto bytes =
-                add(drainage_fixed_storage, multiply(cells, sizeof(DrainageCell) + sizeof(Height) + sizeof(std::uint32_t) + sizeof(Index)));
-            const auto minimum = add(1024, multiply(13, cells) - multiply(2, outlets));
+            const auto bytes = add(
+                HydrologyDetail::OutletBitset::storage_bytes(cells),
+                multiply(cells, sizeof(DrainageCell) + sizeof(Height) + sizeof(std::uint32_t) + sizeof(Index))
+            );
+            const auto minimum = add(HydrologyDetail::OutletBitset::word_count(cells), multiply(13, cells) - multiply(2, outlets));
             return {cells, bytes, minimum, add(minimum, multiply(2, cells - outlets))};
         }
         static_assert(sizeof(Height) == 4 && sizeof(Index) == 8 && sizeof(DrainageCell) == 32);
@@ -123,19 +126,13 @@ namespace ProcGen {
                 fail(FailureKind::invalid_input, DrainageReason::height_count);
             }
             Work work(cap.work);
-            charge(work, 1024);
-            std::array<std::uint64_t, 1024> outlet_bits{};
+            charge(work, HydrologyDetail::OutletBitset::word_count(needed.cells));
+            HydrologyDetail::OutletBitset outlet_bits(needed.cells);
             for (auto index : input.outlets) {
                 charge(work);
-                if (index >= needed.cells) {
+                if (index >= needed.cells || !outlet_bits.insert(index)) {
                     fail(FailureKind::invalid_input, DrainageReason::outlets);
                 }
-                auto& word = outlet_bits[static_cast<std::size_t>(index / 64)];
-                const auto bit = UINT64_C(1) << (index % 64);
-                if ((word & bit) != 0) {
-                    fail(FailureKind::invalid_input, DrainageReason::outlets);
-                }
-                word |= bit;
             }
             charge(work, multiply(4, needed.cells));
             const auto count = static_cast<std::size_t>(needed.cells);

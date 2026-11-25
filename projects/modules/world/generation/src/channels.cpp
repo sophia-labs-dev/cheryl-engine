@@ -1,4 +1,5 @@
 #include "channels.h"
+#include "outlet-bitset.h"
 
 #include <algorithm>
 #include <limits>
@@ -42,14 +43,15 @@ namespace ProcGen {
                 c > std::vector<ChannelNode>{}.max_size() || c > std::vector<ChannelEdge>{}.max_size()) {
                 fail(FailureKind::invalid_input, ChannelReason::overflow);
             }
-            const auto base = add(drainage_fixed_storage, multiply(66, c));
+            const auto base = add(HydrologyDetail::OutletBitset::storage_bytes(c), multiply(66, c));
             const auto max_points = multiply(2, c - outlets);
             if (max_points > std::vector<Index>{}.max_size()) {
                 fail(FailureKind::invalid_input, ChannelReason::overflow);
             }
             return {
                 c, base, add(base, add(multiply(16, c), add(multiply(40, c - outlets), multiply(8, max_points)))),
-                add(1024, multiply(14, c) - outlets), add(1024, multiply(25, c) - multiply(9, outlets))
+                add(HydrologyDetail::OutletBitset::word_count(c), multiply(14, c) - outlets),
+                add(HydrologyDetail::OutletBitset::word_count(c), multiply(25, c) - multiply(9, outlets))
             };
         }
         static_assert(sizeof(SpillCell) == 40 && sizeof(ChannelNode) == 16 && sizeof(ChannelEdge) == 40 && sizeof(Index) == 8);
@@ -151,21 +153,15 @@ namespace ProcGen {
                 fail(FailureKind::invalid_input, ChannelReason::shape);
             }
             Work work(cap.work);
-            charge(work, 1024);
-            std::array<std::uint64_t, 1024> bits{};
+            charge(work, HydrologyDetail::OutletBitset::word_count(needed.cells));
+            HydrologyDetail::OutletBitset bits(needed.cells);
             for (auto outlet : input.outlets) {
                 charge(work);
-                if (outlet >= needed.cells) {
+                if (outlet >= needed.cells || !bits.insert(outlet)) {
                     fail(FailureKind::invalid_input, ChannelReason::outlets);
                 }
-                auto& word = bits[static_cast<std::size_t>(outlet / 64)];
-                const auto bit = UINT64_C(1) << (outlet % 64);
-                if ((word & bit) != 0) {
-                    fail(FailureKind::invalid_input, ChannelReason::outlets);
-                }
-                word |= bit;
             }
-            const auto declared = [&](Index i) { return (bits[static_cast<std::size_t>(i / 64)] & (UINT64_C(1) << (i % 64))) != 0; };
+            const auto declared = [&](Index i) { return bits.contains(i); };
             charge(work, multiply(6, needed.cells));
             const auto size = static_cast<std::size_t>(needed.cells);
             std::vector<SpillCell> routing(input.routing.begin(), input.routing.end());

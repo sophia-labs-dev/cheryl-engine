@@ -67,7 +67,7 @@ namespace ProcGen {
         std::uint32_t version = 1, numerics_version = 1;
         bool operator==(const WeatherModel&) const = default;
     };
-    inline constexpr MoistureBudgets weather_hard_limits{16384, 16 * 1024 * 1024, 100'000'000, 10, 64};
+    inline constexpr MoistureBudgets weather_hard_limits{world_max_cells, 256 * 1024 * 1024, 4'000'000'000, 10, 64};
     inline constexpr Index weather_fixed_storage = 32768;
     struct WeatherRequirements {
         Index cells, faces, vertices, start_storage_bytes, advance_storage_bytes, start_work;

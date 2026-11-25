@@ -4,7 +4,7 @@
 
 namespace ProcGen {
     inline constexpr Index settlement_capacity = 16;
-    inline constexpr CaveBudgets settlement_hard_limits{65'536, 4096, 20'000'000};
+    inline constexpr CaveBudgets settlement_hard_limits{world_max_cells, 4096, 128'000'000};
     enum class SettlementReason { dimensions, height_count, options, overflow, cells, storage, work };
     struct SettlementFailure {
         FailureKind kind;

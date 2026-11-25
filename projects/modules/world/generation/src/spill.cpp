@@ -1,4 +1,5 @@
 #include "spill.h"
+#include "outlet-bitset.h"
 
 #include <algorithm>
 #include <limits>
@@ -44,8 +45,10 @@ namespace ProcGen {
             if (count > std::vector<SpillCell>{}.max_size() || q > std::vector<Index>{}.max_size()) {
                 fail(FailureKind::invalid_input, SpillReason::overflow);
             }
-            const auto bytes = add(drainage_fixed_storage, add(multiply(count, sizeof(SpillCell)), multiply(q, sizeof(Index))));
-            const auto minimum = add(1024, add(multiply(12, count), q));
+            const auto bytes = add(
+                HydrologyDetail::OutletBitset::storage_bytes(count), add(multiply(count, sizeof(SpillCell)), multiply(q, sizeof(Index)))
+            );
+            const auto minimum = add(HydrologyDetail::OutletBitset::word_count(count), add(multiply(12, count), q));
             Index levels = 0;
             for (auto last = q - 1; last != 0; last /= 2) {
                 ++levels;
@@ -215,19 +218,13 @@ namespace ProcGen {
             }
             Work work(cap.work);
             SpillUsage usage{};
-            charge(work, 1024);
-            std::array<std::uint64_t, 1024> outlets{};
+            charge(work, HydrologyDetail::OutletBitset::word_count(needed.cells));
+            HydrologyDetail::OutletBitset outlets(needed.cells);
             for (auto index : input.outlets) {
                 charge(work);
-                if (index >= needed.cells) {
+                if (index >= needed.cells || !outlets.insert(index)) {
                     fail(FailureKind::invalid_input, SpillReason::outlets);
                 }
-                auto& word = outlets[static_cast<std::size_t>(index / 64)];
-                const auto bit = UINT64_C(1) << (index % 64);
-                if ((word & bit) != 0) {
-                    fail(FailureKind::invalid_input, SpillReason::outlets);
-                }
-                word |= bit;
             }
             charge(work, add(needed.cells, needed.queue_capacity));
             std::vector<SpillCell> cells(static_cast<std::size_t>(needed.cells));
@@ -240,7 +237,7 @@ namespace ProcGen {
             Frontier frontier(slots, cells, work, usage, cap.queue_pushes);
             for (Index i = 0; i < needed.cells; ++i) {
                 charge(work);
-                if ((outlets[static_cast<std::size_t>(i / 64)] & (UINT64_C(1) << (i % 64))) != 0) {
+                if (outlets.contains(i)) {
                     cells[static_cast<std::size_t>(i)].outlet = i;
                     frontier.push(i);
                 }
