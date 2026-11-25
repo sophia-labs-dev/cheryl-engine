@@ -17,6 +17,7 @@
 #include "asset-demo.h"
 #include "audio-demo.h"
 #include "demo-game.h"
+#include "tilemap-demo.h"
 
 #ifdef CHERYL_DEMO_TGUI
 #include "tgui-demo.h"
@@ -83,12 +84,15 @@ class GameImpl : public CE::Game::AbstractGame {
     [[maybe_unused]] DemoConsole::Application* console_;
     CE::Rendering::Camera2D camera_;
     DemoAssets assets_;
+    std::optional<DemoTilemaps> tilemaps_;
     DemoAudio audio_;
     std::filesystem::path asset_root_;
     bool load_all_assets_;
     CE::Text::FontSelection font_selection_;
     CE::Text::LayoutOptions text_options_;
     bool unicode_preview_;
+    bool tilemap_display_;
+    std::filesystem::path tilemap_document_dir_;
     CE::Text::Rendering::RasterOptions raster_options_;
     std::optional<CE::Text::Font> fonts_;
     std::shared_ptr<const CE::Text::Rendering::Generation> target_text_;
@@ -117,6 +121,8 @@ public:
         CE::Text::LayoutOptions text_options,
         bool unicode_preview,
         bool text_runs,
+        bool tilemap_display,
+        std::filesystem::path tilemap_document_dir,
         DemoConsole::Application* console
     )
     : engine_(engine),
@@ -129,6 +135,8 @@ public:
       font_selection_(std::move(fonts)),
       text_options_(std::move(text_options)),
       unicode_preview_(unicode_preview),
+      tilemap_display_(tilemap_display),
+      tilemap_document_dir_(std::move(tilemap_document_dir)),
       raster_options_{.positioned_runs = text_runs} {}
 
     void stop_after_updates(const std::uint64_t count, std::function<void()> stop) {
@@ -145,6 +153,17 @@ public:
         asset_root_ = std::filesystem::absolute(asset_root_).lexically_normal();
 
         auto& resources = engine_.resources();
+        if (tilemap_display_) {
+            auto materials = load_materials(asset_root_, resources, false, engine_.events().publisher());
+            image_shader_ = std::move(materials.images);
+            tilemaps_.emplace(tilemap_document_dir_);
+            tilemaps_->load(asset_root_, resources);
+            // This mode returns before ordinary bindings/capture. Raw ordered
+            // records need their own lease, retained through platform cleanup.
+            events_ = engine_.input().capture(CE::Input::Capture::Channel::Events);
+            tilemaps_->update({}, {engine_.window().logical_size(), engine_.window().framebuffer_size()});
+            return;
+        }
         CE::Assets::Loading::Loader loader(asset_root_);
         loader.publish_events_to(engine_.events().publisher());
         bool files_registered = false;
@@ -215,6 +234,8 @@ public:
     }
 
     void init_simulation() override {
+        if (tilemap_display_)
+            return;
 #ifdef CHERYL_DEMO_TGUI
         ui_->init_simulation();
 #endif
@@ -256,6 +277,7 @@ public:
         hud_text_.reset();
         target_text_.reset();
         assets_.reset();
+        tilemaps_.reset();
         fonts_.reset();
         pending_shader_ = {};
         image_shader_.reset();
@@ -263,6 +285,12 @@ public:
     }
 
     void update(const CE::Game::TickContext& tick) override {
+        if (tilemap_display_) {
+            tilemaps_->update(tick.input.records(), {tick.logical_size, tick.framebuffer_size});
+            if (++updates_ == update_limit_ && stop_)
+                stop_();
+            return;
+        }
 #ifdef CHERYL_DEMO_RMLUI
 #if defined(CHERYL_DEMO_CONSOLE) && defined(CHERYL_DEMO_TGUI)
         const bool gameplay_allowed = rml_ui_->process_input(tick, &ui_->controls());
@@ -411,6 +439,12 @@ public:
     }
 
     void prepare_render_frame(CE::Rendering::FrameWriter& frame) const override {
+        if (tilemap_display_) {
+            CE::Rendering::DrawStyle2D images;
+            images.material = image_shader_;
+            tilemaps_->write(frame, images);
+            return;
+        }
         const auto size = camera_.framebuffer_size();
         auto pass = frame.begin_pass(camera_.projection_matrix(), camera_.view_matrix());
         const CE::Rendering::Submission::Context2D context{
@@ -578,9 +612,22 @@ struct DemoGame::GameState {
         CE::Text::LayoutOptions text_options,
         const bool unicode_preview,
         const bool text_runs,
+        const bool tilemap_display,
+        std::filesystem::path tilemap_document_dir,
         DemoConsole::Application* console
     )
-    : game(engine, std::move(asset_root), load_all_assets, std::move(fonts), std::move(text_options), unicode_preview, text_runs, console) {}
+    : game(
+          engine,
+          std::move(asset_root),
+          load_all_assets,
+          std::move(fonts),
+          std::move(text_options),
+          unicode_preview,
+          text_runs,
+          tilemap_display,
+          std::move(tilemap_document_dir),
+          console
+      ) {}
 };
 
 DemoGame::DemoGame(
@@ -591,11 +638,23 @@ DemoGame::DemoGame(
     CE::Text::LayoutOptions text_options,
     const bool unicode_preview,
     const bool text_runs,
+    const bool tilemap_display,
+    std::filesystem::path tilemap_document_dir,
     DemoConsole::Application* console
 )
 : game_state_(
-      std::make_unique<
-          GameState>(engine, std::move(asset_root), load_all_assets, std::move(fonts), std::move(text_options), unicode_preview, text_runs, console)
+      std::make_unique<GameState>(
+          engine,
+          std::move(asset_root),
+          load_all_assets,
+          std::move(fonts),
+          std::move(text_options),
+          unicode_preview,
+          text_runs,
+          tilemap_display,
+          std::move(tilemap_document_dir),
+          console
+      )
   ) {}
 
 DemoGame::~DemoGame() = default;

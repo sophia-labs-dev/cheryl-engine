@@ -33,6 +33,8 @@ public:
         CE::Text::LayoutOptions text_options,
         bool unicode_preview,
         bool text_runs,
+        bool tilemap_display,
+        std::filesystem::path tilemap_document_dir,
         DemoConsole::Application* console = nullptr
     );
     ~DemoGame() override;
