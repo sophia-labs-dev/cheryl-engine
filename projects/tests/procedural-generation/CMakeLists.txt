@@ -6,17 +6,47 @@ if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 option(PROCGEN_UBSAN "Run focused integer/topology checks with undefined-behavior diagnostics" OFF)
-option(PROCGEN_ENGINE_MEMORY "Use actual Engine CPU memory services for weather buffers" OFF)
-if(PROCGEN_ENGINE_MEMORY)
-    include("${CMAKE_CURRENT_SOURCE_DIR}/../../engine/cmake/MemoryCPU.cmake")
+option(PROCGEN_ENGINE_MEMORY "Use the required Engine allocator ABI" ON)
+if(NOT PROCGEN_ENGINE_MEMORY)
+    message(FATAL_ERROR "The std::allocator weather reference mode is retired; configure with PROCGEN_ENGINE_MEMORY=ON")
 endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../engine/cmake/MemoryCPU.cmake")
+set(procgen_module "${CMAKE_CURRENT_SOURCE_DIR}/../../modules/world/generation")
+set(procgen_source "${procgen_module}/src")
 
-add_library(procgen-private STATIC maze.cpp random.cpp traversal.cpp metrics.cpp configuration.cpp cave.cpp clearance.cpp tunnels.cpp dungeon.cpp elevation.cpp drainage.cpp spill.cpp channels.cpp climate.cpp moisture.cpp moisture-kernel.cpp weather.cpp weather-kernel.cpp weather-forcing.cpp regional.cpp)
+add_library(procgen-private STATIC
+    "${procgen_source}/maze.cpp"
+    "${procgen_source}/random.cpp"
+    "${procgen_source}/traversal.cpp"
+    "${procgen_source}/metrics.cpp"
+    "${procgen_source}/configuration.cpp"
+    "${procgen_source}/cave.cpp"
+    "${procgen_source}/clearance.cpp"
+    "${procgen_source}/tunnels.cpp"
+    "${procgen_source}/dungeon.cpp"
+    "${procgen_source}/elevation.cpp"
+    "${procgen_source}/drainage.cpp"
+    "${procgen_source}/spill.cpp"
+    "${procgen_source}/channels.cpp"
+    "${procgen_source}/climate.cpp"
+    "${procgen_source}/moisture.cpp"
+    "${procgen_source}/moisture-kernel.cpp"
+    "${procgen_source}/weather.cpp"
+    "${procgen_source}/weather-kernel.cpp"
+    "${procgen_source}/weather-forcing.cpp"
+    "${procgen_source}/regional.cpp"
+    "${procgen_source}/settlement-sites.cpp"
+)
+target_compile_definitions(procgen-private PUBLIC CE_GENERATION_STATIC)
+target_include_directories(procgen-private
+    PUBLIC "${procgen_module}/include"
+    PRIVATE "${procgen_module}/include/cheryl/generation")
 add_library(procgen-checks STATIC checks.cpp cave-checks.cpp clearance-checks.cpp tunnel-checks.cpp dungeon-checks.cpp elevation-checks.cpp drainage-checks.cpp spill-checks.cpp channel-checks.cpp climate-checks.cpp moisture-checks.cpp regional-checks.cpp)
 if(PROCGEN_ENGINE_MEMORY)
     target_link_libraries(procgen-private PUBLIC Cheryl::MemoryCPU)
     target_compile_definitions(procgen-private PUBLIC PROCGEN_ENGINE_MEMORY=1)
-    add_library(procgen-background STATIC background-weather.cpp)
+    add_library(procgen-background STATIC "${procgen_source}/background-weather.cpp")
+    target_include_directories(procgen-background PRIVATE "${procgen_module}/include/cheryl/generation")
     target_link_libraries(procgen-background PUBLIC procgen-private)
     add_executable(procgen-background-tests background-tests.cpp allocation-denial.cpp)
     target_link_libraries(procgen-background-tests PRIVATE procgen-background procgen-checks)
@@ -100,6 +130,7 @@ add_executable(procgen-moisture-consumer moisture-consumer.cpp)
 target_link_libraries(procgen-moisture-consumer PRIVATE procgen-private procgen-checks)
 
 add_executable(procgen-weather-tests weather-tests.cpp)
+target_include_directories(procgen-weather-tests PRIVATE "${procgen_source}")
 target_link_libraries(procgen-weather-tests PRIVATE procgen-private procgen-checks)
 add_executable(procgen-weather-consumer weather-consumer.cpp)
 target_link_libraries(procgen-weather-consumer PRIVATE procgen-private procgen-checks)

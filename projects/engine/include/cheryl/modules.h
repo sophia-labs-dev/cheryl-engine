@@ -37,3 +37,27 @@
 #if defined(CHERYL_HAS_AUDIO_MINIAUDIO) && CHERYL_HAS_AUDIO_MINIAUDIO
 #include <cheryl/modules/miniaudio.h>
 #endif
+
+#if defined(CHERYL_HAS_GENERATION) && CHERYL_HAS_GENERATION
+#include <cheryl/generation.h>
+#endif
+
+#if defined(CHERYL_HAS_MAGIC) && CHERYL_HAS_MAGIC
+#include <cheryl/magic.h>
+#endif
+
+#if defined(CHERYL_HAS_STORYTELLING) && CHERYL_HAS_STORYTELLING
+#include <cheryl/storytelling.h>
+#endif
+
+#if defined(CHERYL_HAS_LIVING_WORLD) && CHERYL_HAS_LIVING_WORLD
+#include <cheryl/living-world.h>
+#endif
+
+#if defined(CHERYL_HAS_LIVING_WORLD_SITES) && CHERYL_HAS_LIVING_WORLD_SITES
+#include <cheryl/living-world/sites/sites.h>
+#endif
+
+#if defined(CHERYL_HAS_LIVING_WORLD_CONSOLE) && CHERYL_HAS_LIVING_WORLD_CONSOLE
+#include <cheryl/living-world/console.h>
+#endif

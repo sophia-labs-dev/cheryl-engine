@@ -11,6 +11,12 @@ set(OUTPUT_LIB_ENGINE_S_WORKER_TOPOLOGY_JSON cheryl-worker-topology-json)
 set(OUTPUT_LIB_ENGINE_S_WORKER_TOPOLOGY_EXAMPLE cheryl-worker-topology-example)
 
 # Modules
+set(OUTPUT_LIB_MODULE_GENERATION cheryl-generation)
+set(OUTPUT_LIB_MODULE_MAGIC cheryl-magic)
+set(OUTPUT_LIB_MODULE_STORYTELLING cheryl-storytelling)
+set(OUTPUT_LIB_MODULE_LIVING_WORLD cheryl-living-world)
+set(OUTPUT_LIB_MODULE_LIVING_WORLD_CONSOLE cheryl-living-world-console)
+set(OUTPUT_LIB_MODULE_LIVING_WORLD_SITES cheryl-living-world-sites)
 set(OUTPUT_LIB_MODULE_CONSOLE cheryl-console)
 set(OUTPUT_LIB_MODULE_STARTUP cheryl-module-startup)
 set(OUTPUT_LIB_MODULE_WORKERS cheryl-module-workers)

@@ -1,0 +1,14 @@
+add_library(${TARGET_LIB_MODULE_LIVING_WORLD_CONSOLE} ${CHERYL_LIBRARY_TYPE}
+    src/tools/console/adapter.cpp src/tools/console/fixture.cpp src/tools/scenarios/runner.cpp)
+add_library(Cheryl::LivingWorld::Console ALIAS ${TARGET_LIB_MODULE_LIVING_WORLD_CONSOLE})
+add_library(Cheryl::LivingWorld::Scenarios ALIAS ${TARGET_LIB_MODULE_LIVING_WORLD_CONSOLE})
+cheryl_register_public_component(${TARGET_LIB_MODULE_LIVING_WORLD_CONSOLE} FEATURE CHERYL_HAS_LIVING_WORLD_CONSOLE)
+target_compile_features(${TARGET_LIB_MODULE_LIVING_WORLD_CONSOLE} PUBLIC cxx_std_23)
+target_include_directories(${TARGET_LIB_MODULE_LIVING_WORLD_CONSOLE} PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+target_link_libraries(${TARGET_LIB_MODULE_LIVING_WORLD_CONSOLE} PUBLIC Cheryl::LivingWorld Cheryl::Console)
+set_target_properties(${TARGET_LIB_MODULE_LIVING_WORLD_CONSOLE} PROPERTIES
+    VERSION "${VERSION_PROJECT_MODULE_LIVING_WORLD_CONSOLE}"
+    OUTPUT_NAME "${OUTPUT_LIB_MODULE_LIVING_WORLD_CONSOLE}"
+    ARCHIVE_OUTPUT_DIRECTORY "${CHERYL_BUILD_ROOT}")
+cheryl_configure_library(${TARGET_LIB_MODULE_LIVING_WORLD_CONSOLE} LIVING_WORLD_CONSOLE)

@@ -29,6 +29,17 @@ if("@sdk_linkage@" STREQUAL "static")
     endif()
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/CherylTargets.cmake")
+foreach(pair IN ITEMS "LivingWorld::Host|LivingWorld" "LivingWorld::MagicAuthoring|LivingWorld"
+        "LivingWorld::MagicCompiler|Magic" "LivingWorld::MagicContact|Magic"
+        "LivingWorld::Console|LivingWorldConsole" "LivingWorld::Scenarios|LivingWorldConsole"
+        "LivingWorld::Sites|LivingWorldSites")
+    string(REPLACE "|" ";" fields "${pair}")
+    list(GET fields 0 alias)
+    list(GET fields 1 implementation)
+    if(TARGET Cheryl::${implementation} AND NOT TARGET Cheryl::${alias})
+        add_library(Cheryl::${alias} ALIAS Cheryl::${implementation})
+    endif()
+endforeach()
 foreach(pair IN ITEMS @sdk_public_native_aliases@)
     string(REPLACE "|" ";" fields "${pair}")
     list(GET fields 0 alias)

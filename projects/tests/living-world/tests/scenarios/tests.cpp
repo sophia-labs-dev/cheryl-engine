@@ -35,9 +35,10 @@ namespace {
             if (!input) throw std::runtime_error("Cannot read scenario test evidence");
             return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
         }
-        Scenarios::Config config(std::string script, std::string run = "run") const {
-            Scenarios::Config config;
-            config.script_root = SCENARIO_FIXTURES; config.asset_root = SCENARIO_ASSETS;
+        Scenarios::Config config(std::string script, std::string run = "run",
+                                 std::filesystem::path approved_assets = SCENARIO_ASSETS) const {
+            Scenarios::Config config(std::move(approved_assets));
+            config.script_root = SCENARIO_FIXTURES;
             config.output_root = root; config.script = std::move(script); config.run_id = std::move(run);
             config.build_id = "source-tests-not-runtime-evidence";
             config.io = io;
@@ -94,6 +95,31 @@ TEST(ConsoleScenarios, HealUsesRealS1AndDuplicateRetainsOneAction) {
     const auto transcript = files.read("run/transcript.txt");
     EXPECT_TRUE(transcript.starts_with(Scenarios::read_source(SCENARIO_FIXTURES, "heal.console") + '\n'));
     EXPECT_TRUE(transcript.ends_with("snapshot " + report + '\n'));
+}
+
+TEST(ConsoleScenarios, CallerApprovedAssetsCanRelocateAndCannotRedirect) {
+    Files files;
+    const auto assets = files.root / "approved-assets";
+    ASSERT_TRUE(std::filesystem::create_directory(assets));
+    ASSERT_TRUE(std::filesystem::copy_file(std::filesystem::path(SCENARIO_ASSETS) / "S1.verse",
+                                           assets / "S1.verse"));
+    Scenarios::Job relocated(files.config("heal.console", "relocated", assets));
+    ASSERT_EQ(batch(relocated), 0) << relocated.diagnostic();
+    EXPECT_EQ(actor(relocated, 2).health, 20u);
+    EXPECT_TRUE(Scenarios::completed_report(files.root, "relocated", relocated.source_id(),
+                                           "source-tests-not-runtime-evidence"));
+
+    auto redirected = files.config("heal.console", "redirected", assets);
+    redirected.asset_root = SCENARIO_ASSETS;
+    Scenarios::Job denied(std::move(redirected));
+    EXPECT_NE(batch(denied), 0);
+    EXPECT_EQ(denied.fixture(), nullptr);
+
+    auto substituted = files.config("heal.console", "substituted", assets);
+    substituted.asset = "../S1.verse";
+    Scenarios::Job wrong_asset(std::move(substituted));
+    EXPECT_NE(batch(wrong_asset), 0);
+    EXPECT_EQ(wrong_asset.fixture(), nullptr);
 }
 
 TEST(ConsoleScenarios, StrictAuthorityValidatesTheWholeFileBeforeEffects) {

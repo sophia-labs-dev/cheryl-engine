@@ -136,6 +136,10 @@ def check_contents(stage, metadata=None):
             shared_targets = {entry[field] for entry in metadata.get("shared_runtime_dependencies", [])
                               for field in ("dependency", "sdk_target") if entry.get(field)}
             component_targets = {"engine": "Cheryl::Engine", "console": "Cheryl::Console",
+                                 "generation": "Cheryl::Generation", "magic": "Cheryl::Magic",
+                                 "storytelling": "Cheryl::Storytelling", "living_world": "Cheryl::LivingWorld",
+                                 "living_world_console": "Cheryl::LivingWorldConsole",
+                                 "living_world_sites": "Cheryl::LivingWorldSites",
                                  "startup": "Cheryl::Startup", "workers": "Cheryl::Workers",
                                  "native_glfw": "Cheryl::NativeGLFW", "opengl": "Cheryl::OpenGL",
                                  "ui_tgui": "Cheryl::UI::TGUI", "ui_rmlui": "Cheryl::UI::RmlUi",

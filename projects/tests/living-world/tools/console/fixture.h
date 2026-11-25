@@ -1,16 +1,12 @@
 #pragma once
 
-#include <tools/console/adapter.h>
+#include <cheryl/living-world/tools/console/fixture.h>
+#include <consumer/fixture.h>
 
 namespace CE::LivingWorld::Console {
-    struct Practice {
-        ::Magic::Catalog catalog;
-        ::Magic::PlanHandle plan;
-        std::shared_ptr<Host> host;
-        Host::Access access;
-        std::shared_ptr<Adapter> console;
-    };
-    Practice practice(WorldScope scope = {});
-    ::Magic::Catalog practice_catalog();
-    Practice practice(::Magic::Catalog, ::Magic::PlanHandle, WorldScope scope = {});
+    inline Practice practice(WorldScope scope = {}) {
+        auto catalog = practice_catalog();
+        auto plan = fixture_plan(catalog);
+        return practice(std::move(catalog), std::move(plan), scope);
+    }
 }

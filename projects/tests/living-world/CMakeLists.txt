@@ -1,21 +1,9 @@
+if(NOT TARGET Cheryl::LivingWorld)
+    message(FATAL_ERROR "Living-world tests require CHERYL_BUILD_LIVING_WORLD")
+endif()
 set(magic_source "${CHERYL_REPOSITORY_ROOT}/projects/magic")
-add_library(cheryl-living-magic-compiler STATIC "${magic_source}/src/compiler.cpp")
-add_library(Cheryl::LivingWorld::MagicCompiler ALIAS cheryl-living-magic-compiler)
-target_include_directories(cheryl-living-magic-compiler PUBLIC "${magic_source}/include")
-target_compile_features(cheryl-living-magic-compiler PUBLIC cxx_std_23)
-
-add_library(cheryl-living-magic-contact STATIC "${magic_source}/src/runtime.cpp")
-add_library(Cheryl::LivingWorld::MagicContact ALIAS cheryl-living-magic-contact)
-target_link_libraries(cheryl-living-magic-contact PUBLIC Cheryl::LivingWorld::MagicCompiler)
-target_compile_features(cheryl-living-magic-contact PUBLIC cxx_std_23)
-
-add_library(cheryl-living-world STATIC
-    host/host.cpp acquisition/delivery.cpp magic/contact/view.cpp story/scene/scene.cpp
-    recovery/paired.cpp)
-add_library(Cheryl::LivingWorld::Host ALIAS cheryl-living-world)
-target_include_directories(cheryl-living-world PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_features(cheryl-living-world PUBLIC cxx_std_23)
-target_link_libraries(cheryl-living-world PUBLIC Cheryl::Engine Cheryl::LivingWorld::MagicContact)
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}")
+add_compile_definitions(LIVING_WORLD_S1="${magic_source}/fixtures/S1.verse")
 
 add_executable(cheryl-living-world-consumer consumer/main.cpp)
 target_compile_features(cheryl-living-world-consumer PRIVATE cxx_std_23)
@@ -46,14 +34,20 @@ set_tests_properties(living_world_allocation living_world_consumer living_world_
 add_dependencies(tests-living-world tests-living-world-joins tests-living-world-allocation
     cheryl-living-world-consumer)
 
-add_subdirectory(magic/authoring)
 add_subdirectory(tests/magic-authoring)
 add_dependencies(tests-living-world tests-living-magic-authoring
     living-magic-authoring-consumer tests-living-magic-authoring-allocation)
 
 if(CHERYL_BUILD_CONSOLE)
-    add_subdirectory(tools/console)
     add_subdirectory(tests/console)
     add_subdirectory(tools/scenarios)
     add_subdirectory(tests/scenarios)
 endif()
+
+add_subdirectory(language)
+
+if(TARGET Cheryl::LivingWorld::Sites AND CHERYL_BUILD_SHARED_LIBS)
+    add_subdirectory(tests/world-sites)
+    add_dependencies(tests-living-world tests-world-sites living-world-sites-consumer)
+endif()
+add_dependencies(tests-living-world cheryl_language_practice cheryl_language_tests)

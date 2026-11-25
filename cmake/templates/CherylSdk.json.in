@@ -19,6 +19,12 @@
   "public_template_dependencies": ["CTTI", "GLM", "CLI11 (when Startup is selected)", "selected UI toolkit headers"],
   "features": {
     "console": "@sdk_console@",
+    "generation": "@sdk_generation@",
+    "magic": "@sdk_magic@",
+    "storytelling": "@sdk_storytelling@",
+    "living_world": "@sdk_living_world@",
+    "living_world_console": "@sdk_living_world_console@",
+    "living_world_sites": "@sdk_living_world_sites@",
     "startup": "@sdk_startup@",
     "startup_opengl": "@sdk_startup_opengl@",
     "workers": "@sdk_workers@",

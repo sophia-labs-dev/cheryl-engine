@@ -61,7 +61,7 @@ namespace {
             std::error_code ignored; std::filesystem::remove_all(root, ignored);
         }
         Scenarios::Config config(std::string run = "run", std::string script = "heal.console") const {
-            Scenarios::Config config;
+            Scenarios::Config config(SCENARIO_ASSETS);
             config.script_root = SCENARIO_FIXTURES; config.asset_root = SCENARIO_ASSETS; config.output_root = root;
             config.script = std::move(script); config.run_id = std::move(run); config.build_id = "io-source-regressions"; config.io = io;
             return config;

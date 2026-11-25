@@ -16,6 +16,25 @@ ButtonFactory volatile widget_factory = &tgui::Button::create;
 #include <RmlUi/Core/Core.h>
 #endif
 
+#if EXPECT_CHERYL_GENERATION != (defined(CHERYL_HAS_GENERATION) && CHERYL_HAS_GENERATION)
+#error The umbrella feature flag disagrees with the installed target set.
+#endif
+#if EXPECT_CHERYL_MAGIC != (defined(CHERYL_HAS_MAGIC) && CHERYL_HAS_MAGIC)
+#error The umbrella feature flag disagrees with the installed target set.
+#endif
+#if EXPECT_CHERYL_STORYTELLING != (defined(CHERYL_HAS_STORYTELLING) && CHERYL_HAS_STORYTELLING)
+#error The umbrella feature flag disagrees with the installed target set.
+#endif
+#if EXPECT_CHERYL_LIVINGWORLD != (defined(CHERYL_HAS_LIVING_WORLD) && CHERYL_HAS_LIVING_WORLD)
+#error The umbrella feature flag disagrees with the installed target set.
+#endif
+#if EXPECT_CHERYL_LIVINGWORLDCONSOLE != (defined(CHERYL_HAS_LIVING_WORLD_CONSOLE) && CHERYL_HAS_LIVING_WORLD_CONSOLE)
+#error The umbrella feature flag disagrees with the installed target set.
+#endif
+#if EXPECT_CHERYL_LIVINGWORLDSITES != (defined(CHERYL_HAS_LIVING_WORLD_SITES) && CHERYL_HAS_LIVING_WORLD_SITES)
+#error The umbrella feature flag disagrees with the installed target set.
+#endif
+
 namespace {
     constexpr char category[] = "standalone-sdk";
 }

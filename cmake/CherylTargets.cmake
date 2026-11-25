@@ -14,6 +14,12 @@ set(TARGET_LIB_ENGINE_S_WORKER_TOPOLOGY_JSON module_workers)
 set(TARGET_LIB_ENGINE_S_WORKER_TOPOLOGY_EXAMPLE example_worker_topology)
 
 # Modules
+set(TARGET_LIB_MODULE_GENERATION module_generation)
+set(TARGET_LIB_MODULE_MAGIC module_magic)
+set(TARGET_LIB_MODULE_STORYTELLING module_storytelling)
+set(TARGET_LIB_MODULE_LIVING_WORLD module_living_world)
+set(TARGET_LIB_MODULE_LIVING_WORLD_CONSOLE module_living_world_console)
+set(TARGET_LIB_MODULE_LIVING_WORLD_SITES module_living_world_sites)
 set(TARGET_LIB_MODULE_CONSOLE module_console)
 set(TARGET_LIB_MODULE_STARTUP module_startup)
 set(TARGET_LIB_MODULE_WORKERS module_workers)

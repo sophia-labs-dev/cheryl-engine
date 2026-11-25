@@ -11,8 +11,8 @@ int main(int argc, char** argv) {
     try {
         CE::Workers::Pool pool(1);
         auto io = std::make_shared<CE::LivingWorld::Scenarios::IoService>(pool.make_group());
-        CE::LivingWorld::Scenarios::Config config;
-        config.script_root = argv[1]; config.asset_root = argv[2]; config.output_root = argv[3];
+        CE::LivingWorld::Scenarios::Config config(argv[2]);
+        config.script_root = argv[1]; config.output_root = argv[3];
         config.script = argv[4]; config.run_id = argv[5]; config.build_id = argv[6];
         config.io = io;
         CE::LivingWorld::Scenarios::Job job(std::move(config));

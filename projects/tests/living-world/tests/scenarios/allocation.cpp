@@ -36,8 +36,8 @@ int main(int argc, char** argv) {
         for (const bool authoring : {false, true}) {
             CE::Workers::Pool pool(1);
             auto io = std::make_shared<Scenarios::IoService>(pool.make_group());
-            Scenarios::Config config;
-            config.script_root = argv[1]; config.asset_root = argv[2]; config.output_root = root;
+            Scenarios::Config config(argv[2]);
+            config.script_root = argv[1]; config.output_root = root;
             config.script = authoring ? "authoring.console" : "heal.console";
             config.run_id = authoring ? "allocation-authoring" : "allocation";
             config.build_id = "allocation-source-case";

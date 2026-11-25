@@ -40,17 +40,69 @@ endif()
 ''')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_world_defaults(self):
+        result = self.configure('''
+cheryl_configure_root_options()
+if(CHERYL_BUILD_TESTS)
+  message(FATAL_ERROR "World SDK defaults must not enable tests")
+endif()
+foreach(component IN ITEMS GENERATION MAGIC STORYTELLING LIVING_WORLD)
+  if(NOT CHERYL_BUILD_${component})
+    message(FATAL_ERROR "World SDK component must default on: ${component}")
+  endif()
+  get_property(requirements GLOBAL PROPERTY CHERYL_OPTION_CHERYL_BUILD_${component}_REQUIRES)
+  if("CHERYL_BUILD_TESTS" IN_LIST requirements)
+    message(FATAL_ERROR "World SDK component still requires tests: ${component}")
+  endif()
+endforeach()
+get_property(requirements GLOBAL PROPERTY CHERYL_OPTION_CHERYL_BUILD_LIVING_WORLD_REQUIRES)
+if(NOT "CHERYL_BUILD_MAGIC" IN_LIST requirements)
+  message(FATAL_ERROR "Living World must retain its Magic requirement")
+endif()
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_world_cache(self):
+        result = self.configure('''
+foreach(component IN ITEMS GENERATION MAGIC STORYTELLING LIVING_WORLD)
+  set(CHERYL_BUILD_${component} OFF CACHE BOOL "Existing explicit selection")
+endforeach()
+cheryl_configure_root_options()
+foreach(component IN ITEMS GENERATION MAGIC STORYTELLING LIVING_WORLD)
+  if(CHERYL_BUILD_${component})
+    message(FATAL_ERROR "World SDK default overwrote explicit cached choice: ${component}")
+  endif()
+endforeach()
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_console_module_bootstrap(self):
-        result = self.configure(f'''
+        for overrides in ("", '''set(CHERYL_BUILD_GENERATION OFF)
+set(CHERYL_BUILD_MAGIC OFF CACHE BOOL "Explicit cached omission" FORCE)
+set(CHERYL_BUILD_MAGIC ON)
+set(CHERYL_BUILD_STORYTELLING OFF CACHE BOOL "Explicit cached omission" FORCE)
+set(CHERYL_BUILD_LIVING_WORLD OFF)'''):
+            with self.subTest(overrides=bool(overrides)):
+                result = self.configure(f'''
 include("{ROOT.as_posix()}/cmake/CherylModules.cmake")
 cheryl_configure_root_options()
+{overrides}
+set(selections CHERYL_BUILD_CONSOLE CHERYL_BUILD_UI_RMLUI
+  CHERYL_BUILD_GENERATION CHERYL_BUILD_MAGIC CHERYL_BUILD_STORYTELLING CHERYL_BUILD_LIVING_WORLD)
+foreach(selection IN LISTS selections)
+  set(host_${{selection}} "${{${{selection}}}}")
+  get_property(cache_${{selection}} CACHE "${{selection}}" PROPERTY VALUE)
+endforeach()
 set(CHERYL_REPOSITORY_ROOT "${{CMAKE_BINARY_DIR}}/source-root")
 file(MAKE_DIRECTORY "${{CHERYL_REPOSITORY_ROOT}}")
 file(WRITE "${{CHERYL_REPOSITORY_ROOT}}/CMakeLists.txt" [=[
 cheryl_configure_root_options()
-if(CHERYL_BUILD_CONSOLE OR CHERYL_BUILD_UI_RMLUI OR CHERYL_BUILD_TESTS)
-  message(FATAL_ERROR "Module bootstrap selected unrelated Console, UI, or tests")
-endif()
+foreach(selection IN ITEMS CHERYL_BUILD_CONSOLE CHERYL_BUILD_UI_RMLUI CHERYL_BUILD_TESTS
+    CHERYL_BUILD_GENERATION CHERYL_BUILD_MAGIC CHERYL_BUILD_STORYTELLING CHERYL_BUILD_LIVING_WORLD)
+  if(${{selection}})
+    message(FATAL_ERROR "Module bootstrap selected unrelated component: ${{selection}}")
+  endif()
+endforeach()
 add_library(engine INTERFACE)
 add_library(Cheryl::Engine ALIAS engine)
 ]=])
@@ -58,12 +110,15 @@ cheryl_prepare_module()
 if(NOT TARGET Cheryl::Engine OR TARGET Cheryl::Console)
   message(FATAL_ERROR "Module bootstrap did not supply only Engine")
 endif()
-if(NOT CHERYL_BUILD_CONSOLE OR NOT CHERYL_BUILD_UI_RMLUI OR
-    NOT "$CACHE{{CHERYL_BUILD_CONSOLE}}" OR NOT "$CACHE{{CHERYL_BUILD_UI_RMLUI}}")
-  message(FATAL_ERROR "Module bootstrap leaked its omissions into the host selections")
-endif()
+foreach(selection IN LISTS selections)
+  get_property(actual_cache CACHE "${{selection}}" PROPERTY VALUE)
+  if(NOT "${{${{selection}}}}" STREQUAL "${{host_${{selection}}}}" OR
+      NOT "${{actual_cache}}" STREQUAL "${{cache_${{selection}}}}")
+    message(FATAL_ERROR "Module bootstrap leaked omissions into host selection or cache: ${{selection}}")
+  endif()
+endforeach()
 ''')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_console_composition(self):
         for kind in ("SHARED", "STATIC"):
