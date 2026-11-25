@@ -171,7 +171,7 @@ TEST(DemoConsoleInput, SharedDefaultShiftToggleSeparatesAssociatedAndPastedText)
     EXPECT_EQ(field->GetValue(), "`~");
     field->SetValue("get practice.heal_price");
     EXPECT_FALSE(routed.route({key(KeyboardKey::Enter).data, shifted,
-        Events::Text{U'~', KeyboardKey::GraveAccent}}));
+        Events::Text{U'~', KeyboardKey::GraveAccent}, key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data}));
     EXPECT_FALSE(routed.view->visible());
     EXPECT_TRUE(routed.model.entries().empty());
     EXPECT_FALSE(routed.route({shifted}));
@@ -188,17 +188,20 @@ TEST(DemoConsoleInput, ProductionRouteCancelsResetBeforeAndAfterConsoleToggle) {
     routed.route({press, release});
     ASSERT_TRUE(routed.reset_effect());
     EXPECT_FALSE(routed.reset_effect());
-    EXPECT_FALSE(routed.route({key(KeyboardKey::GraveAccent).data, press, release}));
+    EXPECT_FALSE(routed.route({key(KeyboardKey::GraveAccent).data,
+        key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data, press, release}));
     EXPECT_TRUE(routed.view->visible());
     EXPECT_FALSE(routed.reset_effect());
-    EXPECT_FALSE(routed.route({key(KeyboardKey::GraveAccent).data, press, release}));
+    EXPECT_FALSE(routed.route({key(KeyboardKey::GraveAccent).data,
+        key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data, press, release}));
     EXPECT_FALSE(routed.view->visible());
     EXPECT_FALSE(routed.reset_effect());
     routed.route({});
     EXPECT_FALSE(routed.reset_effect());
     routed.route({press, release});
     ASSERT_TRUE(routed.reset_effect());
-    EXPECT_FALSE(routed.route({press, release, key(KeyboardKey::GraveAccent).data}));
+    EXPECT_FALSE(routed.route({press, release, key(KeyboardKey::GraveAccent).data,
+        key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data}));
     EXPECT_TRUE(routed.view->visible());
     EXPECT_FALSE(routed.reset_effect());
     routed.route({key(KeyboardKey::Escape).data});
@@ -215,7 +218,7 @@ TEST(DemoConsoleInput, ProductionCloseOutsideEscapeAndRepeatedTogglesOwnTheBatch
     const auto release = pointer_button(position, Events::ButtonPhase::Release);
     routed.route({press, release});
     ASSERT_TRUE(routed.reset_effect());
-    routed.route({key(KeyboardKey::GraveAccent).data});
+    routed.route({key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data});
     ASSERT_TRUE(routed.view->visible());
     const auto close = routed.point(*routed.console->GetElementById("console-close"));
     auto* hit = routed.session.context().GetElementAtPoint({static_cast<float>(close.x), static_cast<float>(close.y)});
@@ -228,18 +231,21 @@ TEST(DemoConsoleInput, ProductionCloseOutsideEscapeAndRepeatedTogglesOwnTheBatch
     EXPECT_EQ(routed.view->activity(), close_activity + 2);
     EXPECT_FALSE(routed.view->visible());
     EXPECT_FALSE(routed.reset_effect());
-    routed.route({key(KeyboardKey::GraveAccent).data});
+    routed.route({key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data});
     ASSERT_FALSE(routed.view->inside(position));
     EXPECT_FALSE(routed.route({press, release, press, release}));
     EXPECT_FALSE(routed.view->visible());
     EXPECT_FALSE(routed.reset_effect());
-    routed.route({key(KeyboardKey::GraveAccent).data});
+    routed.route({key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data});
     EXPECT_FALSE(routed.route({key(KeyboardKey::Escape).data, press, release}));
     EXPECT_FALSE(routed.reset_effect());
-    EXPECT_FALSE(routed.route({key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent).data, press, release}));
+    EXPECT_FALSE(routed.route({key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data,
+        key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data, press, release}));
     EXPECT_FALSE(routed.view->visible());
     EXPECT_FALSE(routed.reset_effect());
-    EXPECT_FALSE(routed.route({key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent).data, press, release}));
+    EXPECT_FALSE(routed.route({key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data,
+        key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data,
+        key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data, press, release}));
     EXPECT_TRUE(routed.view->visible());
     EXPECT_FALSE(routed.reset_effect());
     routed.route({key(KeyboardKey::Escape).data});
@@ -305,7 +311,8 @@ TEST(DemoConsoleInput, ProductionPreemptionAndZeroDrawabilityCancelEffectsAndQua
     RoutedConsole routed;
     routed.click(routed.reset_point());
     ASSERT_TRUE(routed.reset_effect());
-    routed.route({key(KeyboardKey::GraveAccent).data, key(KeyboardKey::W).data});
+    routed.route({key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data,
+        key(KeyboardKey::W).data});
     ASSERT_TRUE(routed.view->visible());
     auto successor = routed.input.routing().focus(99);
     const auto position = routed.reset_point();
@@ -320,7 +327,8 @@ TEST(DemoConsoleInput, ProductionPreemptionAndZeroDrawabilityCancelEffectsAndQua
     routed.click(position);
     EXPECT_TRUE(routed.reset_effect());
     for (bool zero_logical : {true, false}) {
-        routed.route({key(KeyboardKey::GraveAccent).data, key(KeyboardKey::S).data});
+        routed.route({key(KeyboardKey::GraveAccent).data, key(KeyboardKey::GraveAccent, Events::ButtonPhase::Release).data,
+            key(KeyboardKey::S).data});
         ASSERT_TRUE(routed.view->visible());
         routed.set_view(zero_logical ? CE::Platform::Dimensions<int>{0, 0} : CE::Platform::Dimensions<int>{1000, 800},
                         zero_logical ? CE::Platform::FramebufferSize{1000, 800} : CE::Platform::FramebufferSize{0, 0});

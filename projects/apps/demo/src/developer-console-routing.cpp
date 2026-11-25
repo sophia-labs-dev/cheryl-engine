@@ -192,11 +192,11 @@ namespace DemoConsole {
                     left_down = true;
                 if (release)
                     left_down = false;
-                if (button && record.device_kind == DeviceKind::Keyboard && button->phase == Events::ButtonPhase::Press) {
-                    if (toggle) {
-                        handoff(*toggle && drawable ? Focus::Console : Focus::None);
-                        console->hide();
-                    } else if (button->key == KeyboardKey::F4 && visible && drawable) {
+                if (toggle) {
+                    handoff(*toggle && drawable ? Focus::Console : Focus::None);
+                    console->hide();
+                } else if (button && record.device_kind == DeviceKind::Keyboard && button->phase == Events::ButtonPhase::Press) {
+                    if (button->key == KeyboardKey::F4 && visible && drawable) {
                         const bool opening = desired != Focus::RmlField;
                         handoff(opening ? Focus::RmlField : Focus::None);
                         if (console)
