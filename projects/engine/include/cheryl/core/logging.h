@@ -8,3 +8,4 @@
 #include "logging/log.h"
 #include "logging/logger.h"
 #include "logging/process-lifetime.h"
+#include "logging/record-buffer.h"
