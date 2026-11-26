@@ -33,6 +33,7 @@ set(consumer_headers
     cheryl/core/resources/asset-management/asset-loader.h
     cheryl/assets/definitions/animation.h
     cheryl/assets/selection/tile-selection.h
+    cheryl/assets/submission/tile-grid2d.h
     cheryl/assets/types/2d/tileset.h
     cheryl/assets/types/2d/stbfont.h
     cheryl/text/utf8.h
