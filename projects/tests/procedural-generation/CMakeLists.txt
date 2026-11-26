@@ -25,6 +25,7 @@ add_library(procgen-private STATIC
     "${procgen_source}/tunnels.cpp"
     "${procgen_source}/dungeon.cpp"
     "${procgen_source}/elevation.cpp"
+    "${procgen_source}/tectonics.cpp"
     "${procgen_source}/drainage.cpp"
     "${procgen_source}/spill.cpp"
     "${procgen_source}/channels.cpp"
@@ -103,6 +104,8 @@ add_executable(procgen-elevation-tests elevation-tests.cpp)
 target_link_libraries(procgen-elevation-tests PRIVATE procgen-private procgen-checks)
 add_executable(procgen-elevation-consumer elevation-consumer.cpp)
 target_link_libraries(procgen-elevation-consumer PRIVATE procgen-private procgen-checks)
+add_executable(procgen-tectonic-tests tectonic-tests.cpp)
+target_link_libraries(procgen-tectonic-tests PRIVATE procgen-private)
 
 add_executable(procgen-drainage-tests drainage-tests.cpp)
 target_link_libraries(procgen-drainage-tests PRIVATE procgen-private procgen-checks)
@@ -143,7 +146,7 @@ target_link_libraries(procgen-large-world-tests PRIVATE procgen-private)
 
 foreach(target IN ITEMS procgen-private procgen-checks procgen-tests procgen-consumer procgen-cave-tests procgen-cave-consumer
                         procgen-clearance-tests procgen-clearance-consumer procgen-tunnel-tests procgen-tunnel-consumer procgen-dungeon-tests procgen-dungeon-consumer
-                        procgen-elevation-tests procgen-elevation-consumer procgen-drainage-tests procgen-drainage-consumer
+                        procgen-elevation-tests procgen-elevation-consumer procgen-tectonic-tests procgen-drainage-tests procgen-drainage-consumer
                         procgen-spill-tests procgen-spill-consumer procgen-channel-tests procgen-channel-consumer
                         procgen-climate-tests procgen-climate-consumer
                         procgen-moisture-tests procgen-moisture-consumer procgen-weather-tests procgen-weather-consumer procgen-regional-tests procgen-regional-consumer
@@ -225,6 +228,12 @@ foreach(case IN ITEMS elevation_literal elevation_fields elevation_sea elevation
 endforeach()
 add_test(NAME procgen.elevation_consumer COMMAND procgen-elevation-consumer)
 set_tests_properties(procgen.elevation_consumer PROPERTIES TIMEOUT 30)
+
+foreach(case IN ITEMS tectonic_persistent tectonic_transport tectonic_boundaries tectonic_interactions
+                      tectonic_invalid tectonic_limits tectonic_cancellation)
+    add_test(NAME procgen.${case} COMMAND procgen-tectonic-tests ${case})
+    set_tests_properties(procgen.${case} PROPERTIES TIMEOUT 30)
+endforeach()
 
 foreach(case IN ITEMS drainage_literal drainage_terminals drainage_ties drainage_extremes drainage_exhaustive drainage_generated
                       drainage_invalid drainage_limits drainage_ownership)

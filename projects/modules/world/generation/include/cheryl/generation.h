@@ -8,6 +8,7 @@
 #include <cheryl/generation/tunnels.h>
 #include <cheryl/generation/dungeon.h>
 #include <cheryl/generation/elevation.h>
+#include <cheryl/generation/tectonics.h>
 #include <cheryl/generation/drainage.h>
 #include <cheryl/generation/spill.h>
 #include <cheryl/generation/channels.h>

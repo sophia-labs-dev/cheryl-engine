@@ -7,7 +7,7 @@ endif()
 
 add_library(${TARGET_LIB_MODULE_GENERATION} ${CHERYL_LIBRARY_TYPE}
     src/maze.cpp src/random.cpp src/traversal.cpp src/metrics.cpp src/configuration.cpp
-    src/cave.cpp src/clearance.cpp src/tunnels.cpp src/dungeon.cpp src/elevation.cpp
+    src/cave.cpp src/clearance.cpp src/tunnels.cpp src/dungeon.cpp src/elevation.cpp src/tectonics.cpp
     src/drainage.cpp src/spill.cpp src/channels.cpp src/climate.cpp src/moisture.cpp
     src/moisture-kernel.cpp src/weather.cpp src/weather-kernel.cpp src/weather-forcing.cpp src/regional.cpp
     src/background-weather.cpp src/settlement-sites.cpp)
