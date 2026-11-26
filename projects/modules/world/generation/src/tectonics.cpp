@@ -40,8 +40,16 @@ namespace ProcGen {
                 config.years_per_tick <= 0 || config.years_per_tick > 1e9 || !std::isfinite(config.speed_cm_per_year) ||
                 config.speed_cm_per_year < 0 || config.speed_cm_per_year > 100 || config.collision_uplift < 0 ||
                 config.rift_subsidence < 0 || config.minimum_height > config.sea_level || config.sea_level > config.maximum_height ||
-                config.speed_cm_per_year * .01 * config.years_per_tick / config.cell_metres > 1 + 1e-12)
+                config.speed_cm_per_year * .01 * config.years_per_tick / config.cell_metres > 1 + 1e-12 ||
+                config.surface_relaxation > 100)
                 fail(FailureKind::invalid_input, TectonicReason::parameters);
+            if (config.target_ocean_fraction &&
+                (!std::isfinite(*config.target_ocean_fraction) || *config.target_ocean_fraction < 0 ||
+                 *config.target_ocean_fraction > 1 || (*config.target_ocean_fraction < 1 && config.maximum_height == config.sea_level)))
+                fail(FailureKind::invalid_input, TectonicReason::parameters);
+        }
+        Index height_bins(const TectonicConfiguration& config) {
+            return static_cast<Index>(static_cast<std::int64_t>(config.maximum_height) - config.minimum_height) + 1;
         }
         TectonicRequirements start_needed(const Domain& domain, TectonicConfiguration config) {
             validate(domain, config);
@@ -57,11 +65,16 @@ namespace ProcGen {
             static_cast<void>(add(state.tick(), ticks));
             const auto cells = state.domain().cells();
             const auto plates = static_cast<Index>(state.plates().size());
+            const auto bins = state.configuration().target_ocean_fraction && ticks > 0 ? height_bins(state.configuration()) : 0;
+            const auto balance_storage = bins ? add(multiply(bins, sizeof(Index)), multiply(cells, sizeof(Index) + sizeof(std::uint8_t))) : 0;
+            const auto balance_work = bins ? add(multiply(8, cells), multiply(2, bins)) : 0;
+            const auto relaxation_work = state.configuration().surface_relaxation ? multiply(24, cells) : 0;
             return {
                 cells,
                 add(fixed_storage,
-                    add(multiply(cells, 2 * (sizeof(Height) + sizeof(TectonicCell))), multiply(plates, sizeof(TectonicPlate)))),
-                add(add(64, add(multiply(3, cells), plates)), multiply(ticks, add(multiply(4, cells), plates)))
+                    add(add(multiply(cells, 2 * (sizeof(Height) + sizeof(TectonicCell))), multiply(plates, sizeof(TectonicPlate))), balance_storage)),
+                add(add(64, add(multiply(3, cells), plates)), multiply(ticks,
+                    add(add(add(multiply(4, cells), plates), balance_work), relaxation_work)))
             };
         }
         void admit(const TectonicRequirements& needed, TectonicBudgets budget, Index ticks) {
@@ -92,6 +105,121 @@ namespace ProcGen {
             return static_cast<Height>(
                 std::clamp(height, static_cast<std::int64_t>(config.minimum_height), static_cast<std::int64_t>(config.maximum_height))
             );
+        }
+
+        void relax_surface(std::span<const Height> heights, std::span<const TectonicCell> cells,
+            std::span<Height> relaxed, Index width, Index height, const TectonicConfiguration& config,
+            const std::array<int, tectonic_max_plates>& east, const std::array<int, tectonic_max_plates>& north,
+            std::stop_token token) {
+            const auto shore_depth = std::max<std::int64_t>(1, std::min<std::int64_t>(16,
+                (static_cast<std::int64_t>(config.maximum_height) - config.minimum_height) / 8));
+            for (Index i = 0; i < heights.size(); ++i) {
+                if ((i & 1023U) == 0) cancelled(token);
+                const auto x = i % width, y = i / width;
+                const auto plate = cells[static_cast<std::size_t>(i)].plate;
+                std::int64_t sum = 4 * static_cast<std::int64_t>(heights[static_cast<std::size_t>(i)]);
+                unsigned land = 0, slip = 0;
+                for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+                    if (dx == 0 && dy == 0) continue;
+                    const auto other = static_cast<std::size_t>(shifted(x, dx, width) + width * shifted(y, dy, height));
+                    sum += (dx == 0 || dy == 0 ? 2 : 1) * static_cast<std::int64_t>(heights[other]);
+                    land += static_cast<unsigned>(heights[other] > config.sea_level);
+                    const auto adjacent = cells[other].plate;
+                    slip = std::max(slip, static_cast<unsigned>(std::abs(east[plate] - east[adjacent]) +
+                        std::abs(north[plate] - north[adjacent])));
+                }
+                const auto original = static_cast<std::int64_t>(heights[static_cast<std::size_t>(i)]);
+                const auto strength = config.surface_relaxation * (2 + std::min(slip, 3u)) / 5;
+                const auto numerator = original * 1600 + (sum - 16 * original) * strength;
+                auto value = (numerator + (numerator < 0 ? -800 : 800)) / 1600;
+                // Resolve sub-tick shallow cuts and debris using surrounding support.
+                // Deep rifts remain open; plate IDs and crust histories are untouched.
+                const auto majority = config.surface_relaxation >= 50 ? 6u : 7u;
+                if (std::abs(original - config.sea_level) <= shore_depth) {
+                    if (land >= majority) value = std::max<std::int64_t>(value, static_cast<std::int64_t>(config.sea_level) + 1);
+                    if (8 - land >= majority) value = std::min<std::int64_t>(value, config.sea_level);
+                }
+                // Keep deep water outside the shallow support band on future
+                // relaxation steps; transport and sea-target recontouring remain free to change it.
+                if (original < static_cast<std::int64_t>(config.sea_level) - shore_depth)
+                    value = std::min(value, static_cast<std::int64_t>(config.sea_level) - shore_depth - 1);
+                relaxed[static_cast<std::size_t>(i)] = bounded(value, config);
+            }
+        }
+
+        // Recontour the evolved relief instead of reseeding terrain. A histogram
+        // bounds quantile selection work even when many heights are equal.
+        void balance_landmass(std::vector<Height>& heights, Index width, Index height, Index anchor,
+            const TectonicConfiguration& config, std::vector<Index>& histogram,
+            std::vector<std::uint8_t>& shoreline, std::vector<Index>& frontier, std::stop_token token) {
+            const auto target = static_cast<Index>(std::llround(*config.target_ocean_fraction * static_cast<double>(heights.size())));
+            std::fill(histogram.begin(), histogram.end(), 0);
+            Index water = 0;
+            for (std::size_t i = 0; i < heights.size(); ++i) {
+                if ((i & 1023U) == 0) cancelled(token);
+                ++histogram[static_cast<std::size_t>(static_cast<std::int64_t>(heights[i]) - config.minimum_height)];
+                water += static_cast<Index>(heights[i] <= config.sea_level);
+            }
+            if (water == target) return;
+
+            const auto rank = target == 0 ? Index{0} : target - 1;
+            Index below = 0, bin = 0;
+            while (below + histogram[static_cast<std::size_t>(bin)] <= rank) {
+                if ((bin & 1023U) == 0) cancelled(token);
+                below += histogram[static_cast<std::size_t>(bin++)];
+            }
+            const auto threshold = static_cast<std::int64_t>(config.minimum_height) + static_cast<std::int64_t>(bin);
+            const auto datum = static_cast<std::int64_t>(config.sea_level) + static_cast<int>(target == 0) - threshold;
+            Index remaining = target == 0 ? 0 : below + histogram[static_cast<std::size_t>(bin)] - target;
+            frontier.clear();
+            for (std::size_t i = 0; i < heights.size(); ++i) {
+                if ((i & 1023U) == 0) cancelled(token);
+                shoreline[i] = static_cast<std::uint8_t>(heights[i] == threshold);
+                heights[i] = bounded(static_cast<std::int64_t>(heights[i]) + datum, config);
+            }
+            if (remaining == 0) return;
+
+            const auto neighbours = [width, height](Index index, auto&& visit) {
+                const auto x = index % width, y = index / width;
+                visit(shifted(x, -1, width) + width * y);
+                visit(shifted(x, 1, width) + width * y);
+                visit(x + width * shifted(y, -1, height));
+                visit(x + width * shifted(y, 1, height));
+            };
+            for (Index i = 0; i < heights.size(); ++i) {
+                if ((i & 1023U) == 0) cancelled(token);
+                if (shoreline[static_cast<std::size_t>(i)] == 0) continue;
+                bool coastal = false;
+                neighbours(i, [&](Index other) { coastal |= heights[static_cast<std::size_t>(other)] > config.sea_level; });
+                if (coastal) {
+                    shoreline[static_cast<std::size_t>(i)] = 2;
+                    frontier.push_back(i);
+                }
+            }
+            std::size_t next = 0;
+            Index fallback = 0;
+            while (remaining > 0) {
+                cancelled(token);
+                if (next == frontier.size()) {
+                    // Isolated flats form one connected patch before another is
+                    // seeded. The anchor is stable across calls and batch sizes.
+                    while (shoreline[static_cast<std::size_t>((anchor + fallback) % heights.size())] != 1) {
+                        if ((fallback & 1023U) == 0) cancelled(token);
+                        ++fallback;
+                    }
+                    const auto cell = (anchor + fallback++) % heights.size();
+                    shoreline[static_cast<std::size_t>(cell)] = 2;
+                    frontier.push_back(cell);
+                }
+                const auto cell = frontier[next++];
+                heights[static_cast<std::size_t>(cell)] = config.sea_level + 1;
+                --remaining;
+                neighbours(cell, [&](Index other) {
+                    if (shoreline[static_cast<std::size_t>(other)] != 1) return;
+                    shoreline[static_cast<std::size_t>(other)] = 2;
+                    frontier.push_back(other);
+                });
+            }
         }
         bool overrides(const TectonicCell& incoming, const TectonicCell& held) {
             if (incoming.continental != held.continental)
@@ -246,6 +374,10 @@ namespace ProcGen {
             auto state = source;
             std::vector<Height> next_heights(state.heights_.size());
             std::vector<TectonicCell> next_cells(state.cells_.size());
+            const auto balanced = state.configuration_.target_ocean_fraction.has_value() && ticks > 0;
+            std::vector<Index> histogram(balanced ? static_cast<std::size_t>(height_bins(state.configuration_)) : 0), frontier;
+            std::vector<std::uint8_t> shoreline(balanced ? state.heights_.size() : 0);
+            if (balanced) frontier.reserve(state.heights_.size());
             const auto width = state.domain_.extents()[0], height = state.domain_.extents()[1];
             TectonicMeasurements counters{};
             Progress::info("stage=tectonics operation=advance tick={} ticks={} cells={}", source.tick(), ticks, needed.cells);
@@ -298,6 +430,14 @@ namespace ProcGen {
                         state.configuration_
                     );
                 }
+                if (state.configuration_.surface_relaxation) {
+                    relax_surface(next_heights, next_cells, state.heights_, width, height,
+                        state.configuration_, east, north, token);
+                    next_heights.swap(state.heights_);
+                }
+                if (balanced)
+                    balance_landmass(next_heights, width, height, state.plates_.front().seed_cell,
+                        state.configuration_, histogram, shoreline, frontier, token);
                 state.heights_.swap(next_heights);
                 state.cells_.swap(next_cells);
                 ++state.tick_;

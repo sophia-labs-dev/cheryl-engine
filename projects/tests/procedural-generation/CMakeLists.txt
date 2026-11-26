@@ -230,7 +230,7 @@ add_test(NAME procgen.elevation_consumer COMMAND procgen-elevation-consumer)
 set_tests_properties(procgen.elevation_consumer PROPERTIES TIMEOUT 30)
 
 foreach(case IN ITEMS tectonic_persistent tectonic_transport tectonic_boundaries tectonic_interactions
-                      tectonic_invalid tectonic_limits tectonic_cancellation)
+                      tectonic_invalid tectonic_limits tectonic_cancellation tectonic_balance tectonic_relaxation tectonic_coherence)
     add_test(NAME procgen.${case} COMMAND procgen-tectonic-tests ${case})
     set_tests_properties(procgen.${case} PROPERTIES TIMEOUT 30)
 endforeach()

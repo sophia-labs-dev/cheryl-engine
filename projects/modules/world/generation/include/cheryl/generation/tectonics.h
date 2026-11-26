@@ -2,6 +2,7 @@
 
 #include "elevation.h"
 
+#include <optional>
 #include <stop_token>
 
 namespace ProcGen {
@@ -43,6 +44,8 @@ namespace ProcGen {
         Height rift_subsidence = 2;    ///< Nonnegative height ticks below min(previous height, sea_level) for newly exposed crust.
         Height minimum_height = -1200; ///< Inclusive saturation/initial admission floor, at or below sea_level.
         Height maximum_height = 1200;  ///< Inclusive saturation/initial admission ceiling, at or above sea_level.
+        std::optional<double> target_ocean_fraction = std::nullopt; ///< Optional finite [0,1] sea-cell target after every geological step; initialization keeps caller heights.
+        std::uint32_t surface_relaxation = 0; ///< Surface relaxation [0,100] after transport and before sea coverage balancing; zero disables height smoothing/support.
         bool operator==(const TectonicConfiguration&) const = default;
     };
     /** Per-call admission budgets; each field is capped independently by tectonic_hard_limits. */
@@ -222,7 +225,21 @@ namespace ProcGen {
  * form age-zero oceanic crust at min(previous height, sea_level)-rift_subsidence.
  * Surviving crust ages once/tick. Motion counters summarize this call; other measurements
  * describe the final state. Geological years are independent of weather/simulation time.
- * Work is O(cells*ticks+plates*ticks). Requirements reserve bounded work and peak owned
+ * Nonzero surface_relaxation blends each transported height with its periodic 3x3
+ * neighbourhood, with stronger smoothing where plate displacement differs. Shallow
+ * shore cells follow surrounding land/sea support; water deeper than the shallow band
+ * remains below that band during relaxation. Transport, collision uplift and later
+ * sea-coverage balancing can still change deep water. Relaxation changes heights only,
+ * preserves plate/crust metadata, reserves 24*cells work units/tick and reuses scratch.
+ * It favours connected shores without guaranteeing a landmass count or monotonic connectivity.
+ * When target_ocean_fraction is set, each tick adjusts the height datum to retain
+ * round(target*cells) sea cells. Equal-height shoreline cells grow in connected
+ * fronts from higher terrain, with a stable plate-site fallback for flat terrain.
+ * Height bounds, plate ownership, crust labels/ages and fractional motion persist;
+ * exposed oceanic crust remains oceanic. This is a terrain-coverage constraint,
+ * not conservation of crust mass. A target below one requires maximum_height > sea_level.
+ * Work is O(cells*ticks+plates*ticks), plus O(height_range*ticks) when coverage
+ * balancing is enabled. Requirements reserve bounded work and peak owned
  * payload before allocation; they exclude the caller's input, allocator overhead and RSS.
  * Replay is deterministic for the same build/numerical configuration and step sequence;
  * advancing N+M ticks equals chaining N then M except per-call counters/usage.

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -95,6 +96,49 @@ namespace {
         CHECK(state.measurements().continental_cells == continental);
         CHECK(state.measurements().oceanic_cells + continental == state.domain().cells());
     }
+    Index water_cells(const TectonicState& state) {
+        return static_cast<Index>(std::ranges::count_if(state.heights(), [&](Height value) {
+            return value <= state.configuration().sea_level;
+        }));
+    }
+    Index roughness(const TectonicState& state) {
+        const auto width = state.domain().extents()[0], height = state.domain().extents()[1];
+        Index result = 0;
+        for (Index i = 0; i < state.domain().cells(); ++i) {
+            const auto x = i % width, y = i / width;
+            for (const auto adjacent : {(x + 1) % width + width * y, x + width * ((y + 1) % height)})
+                result += static_cast<Index>(std::abs(static_cast<std::int64_t>(state.heights()[static_cast<std::size_t>(i)]) -
+                    state.heights()[static_cast<std::size_t>(adjacent)]));
+        }
+        return result;
+    }
+    double largest_land_fraction(const TectonicState& state) {
+        const auto width = state.domain().extents()[0], height = state.domain().extents()[1];
+        std::vector<bool> visited(state.heights().size());
+        std::vector<Index> frontier;
+        Index land = 0, largest = 0;
+        for (Index i = 0; i < state.domain().cells(); ++i) {
+            if (state.heights()[static_cast<std::size_t>(i)] <= state.configuration().sea_level) continue;
+            ++land;
+            if (visited[static_cast<std::size_t>(i)]) continue;
+            frontier.clear();
+            frontier.push_back(i);
+            visited[static_cast<std::size_t>(i)] = true;
+            for (std::size_t next = 0; next < frontier.size(); ++next) {
+                const auto cell = frontier[next], x = cell % width, y = cell / width;
+                const std::array<Index, 4> adjacent{(x + width - 1) % width + width * y, (x + 1) % width + width * y,
+                    x + width * ((y + height - 1) % height), x + width * ((y + 1) % height)};
+                for (const auto other : adjacent) {
+                    if (visited[static_cast<std::size_t>(other)] ||
+                        state.heights()[static_cast<std::size_t>(other)] <= state.configuration().sea_level) continue;
+                    visited[static_cast<std::size_t>(other)] = true;
+                    frontier.push_back(other);
+                }
+            }
+            largest = std::max(largest, static_cast<Index>(frontier.size()));
+        }
+        return land == 0 ? 0 : static_cast<double>(largest) / static_cast<double>(land);
+    }
     void persistent() {
         const auto shape = domain();
         auto values = relief(shape);
@@ -156,6 +200,14 @@ namespace {
         const auto second = advance_tectonics(first, 1).value();
         CHECK(!std::ranges::equal(second.heights(), slow.heights()));
         CHECK(same(second, advance_tectonics(slow, 2).value()));
+        const auto still = make(domain(), {.plate_count = 1, .speed_cm_per_year = 0});
+        const auto unchanged = advance_tectonics(still, 17).value();
+        CHECK(still.configuration().surface_relaxation == 0);
+        CHECK(std::ranges::equal(unchanged.heights(), still.heights()));
+        for (std::size_t i = 0; i < still.cells().size(); ++i) {
+            const auto before = still.cells()[i], after = unchanged.cells()[i];
+            CHECK(after.plate == before.plate && after.continental == before.continental && after.crust_age == 17);
+        }
     }
     void boundaries() {
         for (const auto& shape : {domain(1, 1), domain(1, 13), domain(17, 1), domain(2, 2)}) {
@@ -199,6 +251,188 @@ namespace {
         }
         CHECK(exercised);
     }
+    void balance() {
+        const auto shape = domain(33, 21);
+        for (const double fraction : {0.0, .15, .65, 1.0}) {
+            const auto state = make(shape, {.target_ocean_fraction = fraction});
+            const auto snapshot = state;
+            const auto expected = static_cast<Index>(std::llround(fraction * static_cast<double>(shape.cells())));
+            auto current = state;
+            for (unsigned step = 0; step < 64; ++step) {
+                current = advance_tectonics(current, 1).value();
+                CHECK(static_cast<Index>(std::ranges::count_if(current.heights(), [](Height value) { return value <= 0; })) == expected);
+                inspect(current);
+            }
+            CHECK(same(current, advance_tectonics(state, 64).value()));
+            CHECK(same(current, advance_tectonics(advance_tectonics(state, 30).value(), 34).value()));
+            CHECK(same(state, snapshot));
+            CHECK(std::ranges::equal(current.plates(), state.plates()));
+        }
+
+        const std::vector<Height> flat(static_cast<std::size_t>(shape.cells()), -20);
+        const auto state = start_tectonics(shape, flat, {42, 91, 7},
+            {.plate_count = 1, .speed_cm_per_year = 0, .target_ocean_fraction = .65}).value();
+        const auto next = advance_tectonics(state, 1).value();
+        const auto land = static_cast<Index>(std::ranges::count_if(next.heights(), [](Height value) { return value > 0; }));
+        CHECK(land == shape.cells() - static_cast<Index>(std::llround(.65 * static_cast<double>(shape.cells()))));
+        CHECK(std::ranges::all_of(next.cells(), [](auto cell) { return !cell.continental && cell.crust_age == 1; }));
+        std::vector<bool> visited(static_cast<std::size_t>(shape.cells()));
+        std::vector<Index> frontier;
+        for (Index i = 0; i < shape.cells(); ++i) {
+            if (next.heights()[static_cast<std::size_t>(i)] > 0) {
+                frontier.push_back(i);
+                visited[static_cast<std::size_t>(i)] = true;
+                break;
+            }
+        }
+        for (std::size_t i = 0; i < frontier.size(); ++i) {
+            const auto cell = frontier[i], x = cell % 33, y = cell / 33;
+            const std::array<Index, 4> adjacent{(x + 32) % 33 + y * 33, (x + 1) % 33 + y * 33,
+                x + (y + 20) % 21 * 33, x + (y + 1) % 21 * 33};
+            for (const auto other : adjacent) {
+                if (visited[static_cast<std::size_t>(other)] || next.heights()[static_cast<std::size_t>(other)] <= 0) continue;
+                visited[static_cast<std::size_t>(other)] = true;
+                frontier.push_back(other);
+            }
+        }
+        CHECK(frontier.size() == land);
+        CHECK(same(next, advance_tectonics(next, 0).value()));
+        CHECK(std::ranges::equal(state.heights(), flat));
+
+        const auto requirements = tectonic_advance_requirements(state, 3).value();
+        TectonicBudgets exact{requirements.cells, requirements.storage_bytes, requirements.work, 3};
+        CHECK(same(advance_tectonics(state, 3, exact).value(), advance_tectonics(state, 3).value()));
+        --exact.storage_bytes;
+        {
+            Deny deny;
+            error_is(advance_tectonics(state, 3, exact), FailureKind::budget_refused, TectonicReason::storage);
+        }
+        const auto wide = make(shape, {.minimum_height = std::numeric_limits<Height>::min(),
+            .maximum_height = std::numeric_limits<Height>::max(), .target_ocean_fraction = .65});
+        {
+            Deny deny;
+            error_is(advance_tectonics(wide, 1), FailureKind::budget_refused, TectonicReason::storage);
+        }
+        CHECK(same(wide, advance_tectonics(wide, 0).value()));
+        std::stop_source cancelled;
+        TectonicAllocation::cancel_next = &cancelled;
+        error_is(advance_tectonics(state, 3, tectonic_hard_limits, cancelled.get_token()),
+            FailureKind::cancelled, TectonicReason::cancelled);
+        CHECK(std::ranges::equal(state.heights(), flat));
+    }
+    void relaxation() {
+        const auto shape = domain(15, 11);
+        std::vector<Height> heights(static_cast<std::size_t>(shape.cells()), -200);
+        for (Index y = 2; y <= 8; ++y)
+            for (Index x = 3; x <= 11; ++x)
+                heights[static_cast<std::size_t>(x + 15 * y)] = 900;
+        const auto island = std::size_t{0}, pond = std::size_t{6 + 15 * 5}, rift = std::size_t{9 + 15 * 5};
+        heights[island] = 1;
+        heights[pond] = -1;
+        heights[rift] = -100;
+        const auto state = start_tectonics(shape, heights, {42, 91, 7},
+            {.plate_count = 1, .speed_cm_per_year = 0, .surface_relaxation = 70}).value();
+        const auto snapshot = state;
+        const auto next = advance_tectonics(state, 1).value();
+        CHECK(next.heights()[island] <= 0);
+        CHECK(next.heights()[pond] > 0);
+        CHECK(next.heights()[rift] < 0);
+        CHECK(advance_tectonics(state, 24)->heights()[rift] < 0);
+        CHECK(roughness(next) < roughness(state));
+        CHECK(next.measurements().moved_cells == 0 && next.measurements().collisions == 0 && next.measurements().rifts == 0);
+        CHECK(std::ranges::equal(next.plates(), state.plates()));
+        for (std::size_t i = 0; i < state.cells().size(); ++i) {
+            const auto before = state.cells()[i], after = next.cells()[i];
+            CHECK(after.plate == before.plate && after.continental == before.continental && after.crust_age == 1);
+        }
+        CHECK(!next.cells()[pond].continental && next.cells()[island].continental);
+        CHECK(same(state, snapshot));
+        CHECK(std::ranges::equal(state.heights(), heights));
+        inspect(next);
+
+        for (const Height sea : {std::numeric_limits<Height>::min(), Height{0}, std::numeric_limits<Height>::max()}) {
+            const std::array<Height, 4> extremes{std::numeric_limits<Height>::min(), std::numeric_limits<Height>::max(),
+                std::numeric_limits<Height>::max(), std::numeric_limits<Height>::min()};
+            const auto extreme = start_tectonics(domain(2, 2), extremes, {42, 91, 7},
+                {.plate_count = 1, .speed_cm_per_year = 0, .sea_level = sea,
+                 .minimum_height = std::numeric_limits<Height>::min(), .maximum_height = std::numeric_limits<Height>::max(),
+                 .surface_relaxation = 100}).value();
+            inspect(advance_tectonics(extreme, 3).value());
+        }
+
+        for (const auto& small : {domain(1, 1), domain(1, 13), domain(17, 1), domain(2, 2), domain(33, 21)}) {
+            for (const double fraction : {0.0, .65, 1.0}) {
+                const TectonicConfiguration config{.target_ocean_fraction = fraction, .surface_relaxation = 70};
+                const auto initial = make(small, config), saved = initial;
+                const auto evolved = advance_tectonics(initial, 24).value();
+                CHECK(same(evolved, advance_tectonics(advance_tectonics(initial, 9).value(), 15).value()));
+                CHECK(same(evolved, advance_tectonics(initial, 24).value()));
+                CHECK(water_cells(evolved) == static_cast<Index>(std::llround(fraction * static_cast<double>(small.cells()))));
+                CHECK(same(initial, saved));
+                inspect(evolved);
+            }
+        }
+
+        const auto baseline = make(shape), enabled = make(shape, {.surface_relaxation = 70});
+        CHECK(same(advance_tectonics(enabled, 9).value(), advance_tectonics(advance_tectonics(enabled, 2).value(), 7).value()));
+        CHECK(same(enabled, advance_tectonics(enabled, 0).value()));
+        const auto plain_start = tectonic_start_requirements(shape).value();
+        const auto relaxed_start = tectonic_start_requirements(shape, {.surface_relaxation = 70}).value();
+        CHECK(plain_start.storage_bytes == relaxed_start.storage_bytes && plain_start.work == relaxed_start.work);
+        const auto plain = tectonic_advance_requirements(baseline, 3).value();
+        const auto relaxed = tectonic_advance_requirements(enabled, 3).value();
+        CHECK(plain.storage_bytes == relaxed.storage_bytes);
+        CHECK(relaxed.work - plain.work == 24 * shape.cells() * 3);
+        CHECK(tectonic_advance_requirements(baseline, 0)->work == tectonic_advance_requirements(enabled, 0)->work);
+        const TectonicBudgets exact{relaxed.cells, relaxed.storage_bytes, relaxed.work, 3};
+        CHECK(same(advance_tectonics(enabled, 3, exact).value(), advance_tectonics(enabled, 3).value()));
+        for (const auto reason : {TectonicReason::cells, TectonicReason::storage, TectonicReason::work, TectonicReason::ticks}) {
+            auto budget = exact;
+            if (reason == TectonicReason::cells) --budget.cells;
+            if (reason == TectonicReason::storage) --budget.storage_bytes;
+            if (reason == TectonicReason::work) --budget.work;
+            if (reason == TectonicReason::ticks) --budget.ticks;
+            Deny deny;
+            error_is(advance_tectonics(enabled, 3, budget), FailureKind::budget_refused, reason);
+        }
+        std::stop_source stopped;
+        stopped.request_stop();
+        error_is(advance_tectonics(enabled, 3, tectonic_hard_limits, stopped.get_token()), FailureKind::cancelled, TectonicReason::cancelled);
+        std::stop_source during;
+        TectonicAllocation::cancel_next = &during;
+        error_is(advance_tectonics(enabled, 3, tectonic_hard_limits, during.get_token()), FailureKind::cancelled, TectonicReason::cancelled);
+        CHECK(same(enabled, make(shape, {.surface_relaxation = 70})));
+    }
+    void coherence() {
+        const auto shape = domain(32, 24);
+        std::vector<Height> heights(static_cast<std::size_t>(shape.cells()));
+        // Two broad connected continental hills separated by a deep ocean basin.
+        // The same initial geography is used for each seeded plate motion.
+        for (int y = 0; y < 24; ++y)
+            for (int x = 0; x < 32; ++x) {
+                const auto first = 96 - 2 * ((x - 8) * (x - 8) + (y - 12) * (y - 12));
+                const auto second = 72 - 2 * ((x - 24) * (x - 24) + (y - 8) * (y - 8));
+                heights[static_cast<std::size_t>(x + 32 * y)] = static_cast<Height>(std::clamp(std::max(first, second), -107, 143));
+            }
+        std::array<double, 2> total{};
+        for (const Index seed : {Index{1}, Index{42}, Index{345}}) {
+            for (std::size_t variant = 0; variant < total.size(); ++variant) {
+                const auto relaxation = variant == 0 ? 0u : 70u;
+                auto state = start_tectonics(shape, heights, {seed, 91, 7},
+                    {.minimum_height = -107, .maximum_height = 143, .target_ocean_fraction = .65,
+                     .surface_relaxation = relaxation}).value();
+                for (unsigned step = 0; step < 1000; ++step) {
+                    state = advance_tectonics(state, 1).value();
+                    total[variant] += largest_land_fraction(state);
+                    CHECK(water_cells(state) == static_cast<Index>(std::llround(.65 * static_cast<double>(shape.cells()))));
+                }
+                CHECK(state.tick() == 1000);
+                inspect(state);
+            }
+        }
+        // Connectivity fluctuates with collisions; compare the time/seed average.
+        CHECK(total[1] > total[0]);
+    }
     void invalid() {
         const auto shape = domain(3, 2);
         const auto heights = relief(shape);
@@ -216,7 +450,14 @@ namespace {
               {.collision_uplift = -1},
               {.rift_subsidence = -1},
               {.minimum_height = 1},
-              {.maximum_height = -1}}) {
+              {.maximum_height = -1},
+              {.target_ocean_fraction = -.1},
+              {.target_ocean_fraction = 1.1},
+              {.target_ocean_fraction = std::numeric_limits<double>::quiet_NaN()},
+              {.target_ocean_fraction = std::numeric_limits<double>::infinity()},
+              {.maximum_height = 0, .target_ocean_fraction = .65},
+              {.surface_relaxation = 101},
+              {.surface_relaxation = std::numeric_limits<std::uint32_t>::max()}}) {
             error_is(start_tectonics(shape, heights, {}, config), FailureKind::invalid_input, TectonicReason::parameters);
         }
         auto outside = heights;
@@ -305,7 +546,8 @@ int main(int argc, char** argv) {
     constexpr std::array cases{Case{"tectonic_persistent", persistent},    Case{"tectonic_transport", transport},
                                Case{"tectonic_boundaries", boundaries},    Case{"tectonic_interactions", interactions},
                                Case{"tectonic_invalid", invalid},          Case{"tectonic_limits", limits},
-                               Case{"tectonic_cancellation", cancellation}};
+                               Case{"tectonic_cancellation", cancellation}, Case{"tectonic_balance", balance},
+                               Case{"tectonic_relaxation", relaxation},     Case{"tectonic_coherence", coherence}};
     const std::string_view selection = argc == 2 ? argv[1] : "all";
     unsigned passed = 0;
     try {
