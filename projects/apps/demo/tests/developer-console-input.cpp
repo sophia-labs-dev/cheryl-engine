@@ -7,6 +7,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Elements/ElementFormControlTextArea.h>
+#include <RmlUi/Core/ScrollTypes.h>
 
 #include <initializer_list>
 
@@ -539,8 +540,86 @@ TEST(DemoConsoleInput, ScrolledOutputAndFollowLatest) {
     for (unsigned index = 0; index < 4; ++index) {
         ASSERT_TRUE(routed.model.submit("echo live output " + std::to_string(index)));
         routed.route({});
+        static_cast<void>(routed.session.record());
         EXPECT_GE(output->GetScrollTop() + output->GetClientHeight(), output->GetScrollHeight() - 2);
     }
     EXPECT_EQ(routed.model.entries().size(), 19u);
     EXPECT_EQ(routed.model.entries().front().id, 1u);
+}
+
+TEST(DemoConsoleInput, OutputFollowsAcrossRenderingAndResize) {
+    RoutedConsole routed;
+    routed.route({key(KeyboardKey::GraveAccent).data});
+    auto* output = routed.console->GetElementById("console-output");
+    ASSERT_NE(output, nullptr);
+    for (unsigned index = 0; index < 40; ++index) {
+        ASSERT_TRUE(routed.model.submit("echo live line " + std::to_string(index)));
+        routed.route({});
+        static_cast<void>(routed.session.record());
+        EXPECT_GE(output->GetScrollTop() + output->GetClientHeight(), output->GetScrollHeight() - 2) << index;
+    }
+    ASSERT_GT(output->GetScrollTop(), 0);
+    ASSERT_TRUE(routed.console->SetProperty("height", "240px"));
+    routed.route({});
+    static_cast<void>(routed.session.record());
+    routed.route({});
+    EXPECT_GE(output->GetScrollTop() + output->GetClientHeight(), output->GetScrollHeight() - 2);
+}
+
+TEST(DemoConsoleInput, WheelPausesAndBottomResumesOutput) {
+    RoutedConsole routed;
+    routed.session.context().SetDefaultScrollBehavior(Rml::ScrollBehavior::Instant);
+    for (unsigned index = 0; index < 40; ++index)
+        ASSERT_TRUE(routed.model.submit("echo retained line " + std::to_string(index)));
+    routed.route({key(KeyboardKey::GraveAccent).data});
+    auto* output = routed.console->GetElementById("console-output");
+    ASSERT_NE(output, nullptr);
+    static_cast<void>(routed.session.record());
+    ASSERT_GT(output->GetScrollTop(), 0);
+    ASSERT_GE(output->GetScrollTop() + output->GetClientHeight(), output->GetScrollHeight() - 2);
+    const auto position = routed.point(*output);
+    routed.route({Events::Scroll{0, -1, position}});
+    ASSERT_TRUE(routed.model.submit("echo still following"));
+    routed.route({});
+    static_cast<void>(routed.session.record());
+    EXPECT_GE(output->GetScrollTop() + output->GetClientHeight(), output->GetScrollHeight() - 2);
+    routed.route({Events::Scroll{0, 3, position}});
+    const auto paused_top = output->GetScrollTop();
+    ASSERT_LT(paused_top + output->GetClientHeight(), output->GetScrollHeight() - 2);
+    ASSERT_TRUE(routed.model.submit("echo arrived while paused"));
+    routed.route({});
+    static_cast<void>(routed.session.record());
+    EXPECT_EQ(output->GetScrollTop(), paused_top);
+    routed.route({Events::Scroll{0, -1000, position}});
+    ASSERT_GE(output->GetScrollTop() + output->GetClientHeight(), output->GetScrollHeight() - 2);
+    ASSERT_TRUE(routed.model.submit("echo following again"));
+    routed.route({});
+    static_cast<void>(routed.session.record());
+    EXPECT_GE(output->GetScrollTop() + output->GetClientHeight(), output->GetScrollHeight() - 2);
+}
+
+TEST(DemoConsoleInput, SelectionAtBottomKeepsFollowingOutput) {
+    RoutedConsole routed;
+    for (unsigned index = 0; index < 40; ++index)
+        ASSERT_TRUE(routed.model.submit("echo retained line " + std::to_string(index)));
+    routed.route({key(KeyboardKey::GraveAccent).data});
+    auto* output = dynamic_cast<Rml::ElementFormControlTextArea*>(routed.console->GetElementById("console-output"));
+    ASSERT_NE(output, nullptr);
+    ASSERT_TRUE(output->Focus());
+    routed.route({key(KeyboardKey::End, Events::ButtonPhase::Press, Modifiers::Control).data});
+    int end = 0;
+    output->GetSelection(nullptr, &end, nullptr);
+    ASSERT_GE(end, 8);
+    output->SetSelectionRange(end - 8, end);
+    Rml::String selected;
+    output->GetSelection(nullptr, nullptr, &selected);
+    ASSERT_FALSE(selected.empty());
+    ASSERT_GE(output->GetScrollTop() + output->GetClientHeight(), output->GetScrollHeight() - 2);
+    ASSERT_TRUE(routed.model.submit("echo newest line"));
+    routed.route({});
+    static_cast<void>(routed.session.record());
+    Rml::String retained;
+    output->GetSelection(nullptr, nullptr, &retained);
+    EXPECT_EQ(retained, selected);
+    EXPECT_GE(output->GetScrollTop() + output->GetClientHeight(), output->GetScrollHeight() - 2);
 }
