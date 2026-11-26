@@ -20,7 +20,7 @@ namespace CE::Logging::Detail {
         RecordBufferState(std::size_t count, std::size_t capacity, std::size_t record)
         : record_capacity(count), byte_capacity(capacity), record_bytes(std::min(record, capacity)) {}
 
-        void append(Level level, std::string_view logger, std::string_view message) noexcept {
+        void append(Level level, std::string_view logger, std::string_view message, RecordSource source = RecordSource::Logger) noexcept {
             const std::lock_guard lock(mutex);
             const auto next = ++sequence;
             try {
@@ -35,7 +35,7 @@ namespace CE::Logging::Detail {
                 const auto message_bytes = prefix(message, record_bytes - logger_bytes);
                 Record record{
                     next, std::chrono::system_clock::now(), level, std::string{logger.substr(0, logger_bytes)},
-                    std::string{message.substr(0, message_bytes)}
+                    std::string{message.substr(0, message_bytes)}, source
                 };
                 const auto size = record.logger.size() + record.message.size();
                 // Allocate before evicting so a failed allocation retains useful history.
@@ -128,6 +128,13 @@ namespace CE::Logging {
     }
 
     RecordBuffer::~RecordBuffer() = default;
+
+    void RecordBuffer::append(Level level, std::string_view logger, std::string_view message, RecordSource source) noexcept {
+        if (Detail::accessing_buffer)
+            return;
+        const Detail::BufferAccess access;
+        state_->append(level, logger, message, source);
+    }
 
     RecordSnapshot RecordBuffer::snapshot(std::uint64_t after) const {
         // Allocation hooks that log cannot recurse into this buffer while its

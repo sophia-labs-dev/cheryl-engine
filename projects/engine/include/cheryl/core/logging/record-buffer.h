@@ -8,15 +8,19 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace CE::Logging {
+    enum class RecordSource { Logger, Stdout, Stderr };
+
     /** Owned frontend observation, independent of asynchronous file/stdio completion. */
     struct Record {
         std::uint64_t sequence = 0;
         std::chrono::system_clock::time_point time;
         Level level = Level::info;
         std::string logger, message;
+        RecordSource source = RecordSource::Logger;
     };
 
     struct RecordSnapshot {
@@ -46,5 +50,8 @@ namespace CE::Logging {
          * The returned snapshot owns its strings; concurrent writes may follow it.
          */
         [[nodiscard]] CE_API RecordSnapshot snapshot(std::uint64_t after = 0) const;
+        /** Append directly to this destination without changing logger admission. */
+        CE_API void append(Level level, std::string_view logger, std::string_view message,
+                           RecordSource source = RecordSource::Logger) noexcept;
     };
 }

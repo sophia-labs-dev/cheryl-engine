@@ -25,9 +25,11 @@ set(cheryl_memory_engine "${cheryl_memory_root}/projects/engine")
 add_library(cheryl-memory-cpu STATIC
     "${cheryl_memory_engine}/src/internal/diagnostics.cpp"
     "${cheryl_memory_engine}/src/internal/exceptions.cpp"
+    "${cheryl_memory_engine}/src/core/io/standard-streams.cpp"
     "${cheryl_memory_engine}/src/core/logging/backend-guard.cpp"
     "${cheryl_memory_engine}/src/core/logging/log.cpp"
-    "${cheryl_memory_engine}/src/core/logging/process-lifetime.cpp")
+    "${cheryl_memory_engine}/src/core/logging/process-lifetime.cpp"
+    "${cheryl_memory_engine}/src/core/logging/record-buffer.cpp")
 add_library(Cheryl::MemoryCPU ALIAS cheryl-memory-cpu)
 target_compile_features(cheryl-memory-cpu PUBLIC cxx_std_23)
 set_target_properties(cheryl-memory-cpu PROPERTIES CXX_EXTENSIONS OFF)

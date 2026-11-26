@@ -30,6 +30,7 @@ set(consumer_headers
     cheryl/core/game-framework/shutdown.h
     cheryl/core/logging/log-names.h
     cheryl/core/logging/logger.h
+    cheryl/core/io/standard-streams.h
     cheryl/core/resources/asset-management/asset-loader.h
     cheryl/assets/definitions/animation.h
     cheryl/assets/selection/tile-selection.h
