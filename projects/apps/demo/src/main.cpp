@@ -4,6 +4,7 @@
 #include "demo-options.h"
 #ifdef CHERYL_DEMO_CONSOLE
 #include "developer-console-model.h"
+#include <cheryl/tools/console/runtime/settings.h>
 #endif
 
 #include <iostream>
@@ -34,6 +35,11 @@ int main(const int argc, char** argv) {
             options.unicode_preview, options.text_runs, options.tilemap_display, options.tilemap_document_dir, console
         );
         auto game_runtime = result.make_runtime(game);
+#ifdef CHERYL_DEMO_CONSOLE
+        CE::Tools::Console::Runtime::EngineSettings engine_settings(
+            console->practice().console->registry(), game_runtime.settings(), result.context->platform_dispatcher().submission(), 2, 4
+        );
+#endif
         if (options.max_updates != 0)
             game.stop_after_updates(options.max_updates, [&game_runtime] { game_runtime.stop(); });
         game_runtime.run();

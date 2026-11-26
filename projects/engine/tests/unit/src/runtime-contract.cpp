@@ -391,6 +391,236 @@ TEST(frame_pacing, runtime_validation) {
     EXPECT_EQ(game.simulation_inits, 0);
 }
 
+TEST(runtime_settings, validation) {
+    using namespace CE::Runtime;
+    Observations observations;
+    Context engine(
+        std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+        std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+        std::make_unique<ContractInput>(observations)
+    );
+    LifecycleGame game;
+    GameRuntime runtime(engine, game);
+    const auto settings = runtime.settings();
+    const auto initial = settings.snapshot();
+    EXPECT_FALSE(initial.closed);
+    EXPECT_FALSE(initial.frame_pacing.enabled);
+    EXPECT_DOUBLE_EQ(initial.frame_pacing.target_fps, 60);
+    EXPECT_EQ(initial.timing.mode, Simulation::Mode::Variable);
+    EXPECT_EQ(initial.frame_pacing_revision, 0u);
+    EXPECT_EQ(initial.timing_revision, 0u);
+
+    settings.set_frame_pacing({true, 144});
+    auto timing = initial.timing;
+    timing.mode = Simulation::Mode::Fixed;
+    timing.fixed_step = std::chrono::milliseconds{4};
+    settings.set_timing(timing);
+    const auto accepted = runtime.settings().snapshot();
+    EXPECT_TRUE(accepted.frame_pacing.enabled);
+    EXPECT_DOUBLE_EQ(accepted.frame_pacing.target_fps, 144);
+    EXPECT_EQ(accepted.timing.mode, Simulation::Mode::Fixed);
+    EXPECT_EQ(accepted.timing.fixed_step, std::chrono::milliseconds{4});
+    EXPECT_EQ(accepted.frame_pacing_revision, 1u);
+    EXPECT_EQ(accepted.timing_revision, 1u);
+    settings.set_frame_pacing(accepted.frame_pacing);
+    settings.set_timing(accepted.timing);
+    EXPECT_EQ(settings.snapshot().frame_pacing_revision, accepted.frame_pacing_revision);
+    EXPECT_EQ(settings.snapshot().timing_revision, accepted.timing_revision);
+
+    for (const auto fps : {0.0, -1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+        EXPECT_THROW(settings.set_frame_pacing({false, fps}), CE::Exceptions::invalid_args);
+    timing.fixed_step = Simulation::Clock::duration::zero();
+    EXPECT_THROW(settings.set_timing(timing), CE::Exceptions::invalid_args);
+    timing = accepted.timing;
+    timing.max_fixed_updates = 0;
+    EXPECT_THROW(settings.set_timing(timing), CE::Exceptions::invalid_args);
+    const auto rejected = settings.snapshot();
+    EXPECT_EQ(rejected.frame_pacing.enabled, accepted.frame_pacing.enabled);
+    EXPECT_DOUBLE_EQ(rejected.frame_pacing.target_fps, accepted.frame_pacing.target_fps);
+    EXPECT_EQ(rejected.timing.fixed_step, accepted.timing.fixed_step);
+    EXPECT_EQ(rejected.timing.max_fixed_updates, accepted.timing.max_fixed_updates);
+    EXPECT_EQ(rejected.frame_pacing_revision, accepted.frame_pacing_revision);
+    EXPECT_EQ(rejected.timing_revision, accepted.timing_revision);
+
+    GameRuntime configured(engine, game, RunMode::Sequential, {}, accepted.timing, accepted.frame_pacing);
+    const auto configured_settings = configured.settings().snapshot();
+    EXPECT_EQ(configured_settings.timing.fixed_step, accepted.timing.fixed_step);
+    EXPECT_EQ(configured_settings.timing.mode, accepted.timing.mode);
+    EXPECT_EQ(configured_settings.frame_pacing.enabled, accepted.frame_pacing.enabled);
+    EXPECT_DOUBLE_EQ(configured_settings.frame_pacing.target_fps, accepted.frame_pacing.target_fps);
+    EXPECT_EQ(configured_settings.frame_pacing_revision, 0u);
+    EXPECT_EQ(configured_settings.timing_revision, 0u);
+}
+
+TEST(runtime_settings, retained) {
+    using namespace CE::Runtime;
+    Observations observations;
+    Context engine(
+        std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+        std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+        std::make_unique<ContractInput>(observations)
+    );
+    LifecycleGame game;
+    std::optional<RuntimeSettings> retained;
+    {
+        GameRuntime runtime(engine, game);
+        retained = runtime.settings();
+        retained->set_frame_pacing({true, 120});
+    }
+    const auto final = retained->snapshot();
+    EXPECT_TRUE(final.closed);
+    EXPECT_TRUE(final.frame_pacing.enabled);
+    EXPECT_DOUBLE_EQ(final.frame_pacing.target_fps, 120);
+    EXPECT_EQ(final.frame_pacing_revision, 1u);
+    EXPECT_THROW(retained->set_frame_pacing({false, 60}), CE::Exceptions::failed_operation);
+    EXPECT_THROW(retained->set_timing({}), CE::Exceptions::failed_operation);
+    EXPECT_EQ(retained->snapshot().frame_pacing_revision, final.frame_pacing_revision);
+    EXPECT_EQ(retained->snapshot().timing_revision, final.timing_revision);
+}
+
+TEST(runtime_settings, publish) {
+    using namespace CE::Runtime;
+    Observations observations;
+    Context engine(
+        std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+        std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+        std::make_unique<ContractInput>(observations)
+    );
+    LifecycleGame game;
+    GameRuntime runtime(engine, game);
+    const auto settings = runtime.settings();
+    std::thread frame_producer([settings] {
+        for (int i = 1; i <= 32; ++i)
+            settings.set_frame_pacing({true, static_cast<double>(i)});
+    });
+    std::thread timing_producer([settings] {
+        auto timing = settings.snapshot().timing;
+        for (int i = 1; i <= 32; ++i) {
+            timing.fixed_step = std::chrono::milliseconds{i};
+            settings.set_timing(timing);
+        }
+    });
+    frame_producer.join();
+    timing_producer.join();
+    const auto final = settings.snapshot();
+    EXPECT_EQ(final.frame_pacing_revision, 32u);
+    EXPECT_EQ(final.timing_revision, 32u);
+    EXPECT_DOUBLE_EQ(final.frame_pacing.target_fps, 32);
+    EXPECT_EQ(final.timing.fixed_step, std::chrono::milliseconds{32});
+}
+
+TEST(runtime_settings, session_close) {
+    using namespace CE::Runtime;
+    for (const auto mode : {RunMode::Sequential, RunMode::Concurrent}) {
+        for (const int failure : {0, 1, 2}) {
+            SCOPED_TRACE(mode == RunMode::Sequential ? "sequential" : "concurrent");
+            SCOPED_TRACE(failure);
+            Observations observations;
+            Context engine(
+                std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+                std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+                std::make_unique<ContractInput>(observations)
+            );
+            LifecycleGame game;
+            game.fail_init = failure == 1;
+            game.fail_update = failure == 2;
+            GameRuntime runtime(engine, game, mode);
+            const auto settings = runtime.settings();
+            const auto check_closed = [&] {
+                EXPECT_TRUE(settings.snapshot().closed);
+                EXPECT_THROW(settings.set_frame_pacing({true, 60}), CE::Exceptions::failed_operation);
+                EXPECT_THROW(settings.set_timing({}), CE::Exceptions::failed_operation);
+            };
+            game.on_simulation_deinit = check_closed;
+            game.on_deinit = check_closed;
+            if (failure != 0)
+                EXPECT_THROW(runtime.run(), std::runtime_error);
+            else
+                EXPECT_NO_THROW(runtime.run());
+            EXPECT_EQ(game.simulation_deinits, game.fail_init ? 0 : 1);
+            EXPECT_TRUE(settings.snapshot().closed);
+            EXPECT_THROW(settings.set_frame_pacing({true, 60}), CE::Exceptions::failed_operation);
+            EXPECT_THROW(settings.set_timing({}), CE::Exceptions::failed_operation);
+        }
+    }
+}
+
+TEST(runtime_settings, live_timing) {
+    using namespace CE::Runtime;
+    for (const auto mode : {RunMode::Sequential, RunMode::Concurrent}) {
+        SCOPED_TRACE(mode == RunMode::Sequential ? "sequential" : "concurrent");
+        Observations observations;
+        Context engine(
+            std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+            std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+            std::make_unique<ContractInput>(observations)
+        );
+        LifecycleGame game;
+        Simulation::TimingOptions timing;
+        timing.mode = Simulation::Mode::Fixed;
+        timing.fixed_step = std::chrono::hours{1};
+        GameRuntime runtime(engine, game, mode, {}, timing);
+        const auto settings = runtime.settings();
+        ServiceAttachment maintenance;
+        ServiceAttachment steps;
+        int ready_passes = 0;
+        std::vector<double> deltas;
+        game.on_init = [&] {
+            maintenance = engine.services().on_maintenance([&](const auto& pass) {
+                if (pass.reason == MaintenanceReason::Running && runtime.lifecycle().snapshot().stage == RuntimeStage::Ready &&
+                    ++ready_passes == 4) {
+                    auto next = settings.snapshot().timing;
+                    next.fixed_step = std::chrono::milliseconds{3};
+                    settings.set_timing(next);
+                }
+            });
+        };
+        game.on_simulation_init = [&] {
+            steps = engine.services().on_step([&](const auto& step) {
+                EXPECT_EQ(step.kind, Simulation::UpdateKind::Fixed);
+                deltas.push_back(step.delta_seconds);
+            });
+        };
+        runtime.run();
+        EXPECT_GE(ready_passes, 4);
+        EXPECT_EQ(game.updates, 1);
+        ASSERT_EQ(deltas.size(), 1u);
+        EXPECT_DOUBLE_EQ(deltas.front(), 0.003);
+        EXPECT_EQ(settings.snapshot().timing_revision, 1u);
+    }
+}
+
+TEST(runtime_settings, live_pacing) {
+    using namespace CE::Runtime;
+    for (const auto mode : {RunMode::Sequential, RunMode::Concurrent}) {
+        SCOPED_TRACE(mode == RunMode::Sequential ? "sequential" : "concurrent");
+        Observations observations;
+        auto surface = std::make_unique<ContractSurface>(observations);
+        auto* output = surface.get();
+        Context engine(
+            std::make_unique<ContractDisplay>(), std::move(surface), std::make_unique<ContractRenderer>(observations),
+            std::make_unique<ContractResources>(), std::make_unique<ContractInput>(observations)
+        );
+        LifecycleGame game;
+        game.stop_after_update = false;
+        Simulation::TimingOptions timing;
+        timing.variable_interval = std::chrono::milliseconds{1};
+        GameRuntime runtime(engine, game, mode, {}, timing, {true, 0.001});
+        const auto settings = runtime.settings();
+        output->on_present = [&] {
+            if (observations.presentations == 1)
+                settings.set_frame_pacing({false, 120});
+            else
+                runtime.stop();
+        };
+        runtime.run();
+        EXPECT_EQ(observations.presentations, 2);
+        EXPECT_EQ(settings.snapshot().frame_pacing_revision, 1u);
+        EXPECT_FALSE(settings.snapshot().frame_pacing.enabled);
+        EXPECT_DOUBLE_EQ(settings.snapshot().frame_pacing.target_fps, 120);
+    }
+}
+
 TEST(runtime_lifecycle, owner_hooks) {
     using namespace CE::Runtime;
     for (const auto mode : std::array{RunMode::Sequential, RunMode::Concurrent}) {

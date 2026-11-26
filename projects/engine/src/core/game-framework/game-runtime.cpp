@@ -74,11 +74,14 @@ namespace CE::Runtime {
         const ::CE::Runtime::Simulation::TimingOptions timing,
         const ::CE::Runtime::FramePacingOptions frame_pacing
     )
-    : engine_(engine), game_(game), mode_(mode), polling_(polling), timing_(timing), frame_pacing_(frame_pacing) {
+    : engine_(engine), game_(game), mode_(mode), polling_(polling), settings_(frame_pacing, timing, [weak = std::weak_ptr(scheduler_)] {
+          if (const auto scheduler = weak.lock()) {
+              std::lock_guard lock(scheduler->mutex);
+              scheduler->wake.notify_all();
+          }
+      }) {
         // Reject an invalid policy before starting any platform or game resources.
         (void)Input::PollingBacklog(polling_);
-        (void)::CE::Runtime::Simulation::Scheduler(timing_);
-        static_cast<void>(FramePacer(frame_pacing_));
         if (mode_ != RunMode::Sequential && mode_ != RunMode::Concurrent)
             throw ::CE::Exceptions::invalid_args(CE_HERE, "Unknown game runtime mode");
         pressure_state_ = std::make_shared<Detail::RuntimePressureState>();
@@ -91,6 +94,7 @@ namespace CE::Runtime {
     }
 
     GameRuntime::~GameRuntime() {
+        settings_.close();
         pressure_state_->close();
         lifecycle_.close();
     }
@@ -114,7 +118,7 @@ namespace CE::Runtime {
             CE_LOG_INFO(
                 ::CE::Logging::Categories::engine,
                 "subsystem=runtime domain={} context={} operation=session_begin mode={} timing={} polling={} capacity={}",
-                diagnostics_.domain, engine_.diagnostic_id(), static_cast<int>(mode_), static_cast<int>(timing_.mode),
+                diagnostics_.domain, engine_.diagnostic_id(), static_cast<int>(mode_), static_cast<int>(settings_.snapshot().timing.mode),
                 static_cast<int>(polling_.policy), polling_.capacity
             );
             if (mode_ == RunMode::Sequential)
@@ -122,6 +126,7 @@ namespace CE::Runtime {
             else
                 run_concurrent();
         } catch (...) {
+            settings_.close();
             if (!admitted)
                 shutdown_->close();
             stop();
@@ -136,6 +141,7 @@ namespace CE::Runtime {
             throw;
         }
         stop();
+        settings_.close();
         report_session(false);
         run_finished_.store(true, std::memory_order_release);
         pressure_state_->close();
@@ -337,6 +343,7 @@ namespace CE::Runtime {
     }
 
     void GameRuntime::publish_shutdown_starting(std::exception_ptr failure) noexcept {
+        settings_.close();
         shutdown_->force(
             failure                         ? ShutdownCause::Failure
             : stop_source_.stop_requested() ? ShutdownCause::StopRequested
@@ -516,8 +523,11 @@ namespace CE::Runtime {
             const auto started_at = ::CE::Runtime::Simulation::Clock::now();
             ::CE::Input::Accumulator accumulator(previous_poll, started_at);
             Input::PollingBacklog backlog(polling_);
-            ::CE::Runtime::Simulation::Scheduler timing(timing_, started_at);
-            FramePacer pacing(frame_pacing_);
+            const auto initial_settings = settings_.snapshot();
+            ::CE::Runtime::Simulation::Scheduler timing(initial_settings.timing, started_at);
+            auto timing_revision = initial_settings.timing_revision;
+            FramePacer pacing(initial_settings.frame_pacing);
+            auto frame_pacing_revision = initial_settings.frame_pacing_revision;
             bool published = false;
 
             while (!stop_source_.stop_requested()) {
@@ -544,6 +554,11 @@ namespace CE::Runtime {
                 if (stop_source_.stop_requested())
                     break;
                 selected_window = select_window();
+                const auto requested_timing = settings_.snapshot();
+                if (requested_timing.timing_revision != timing_revision) {
+                    timing = Simulation::Scheduler(requested_timing.timing, Simulation::Clock::now());
+                    timing_revision = requested_timing.timing_revision;
+                }
                 const auto batch = timing.advance(::CE::Runtime::Simulation::Clock::now());
                 observe_timing(batch);
                 observe_platform(false);
@@ -592,6 +607,11 @@ namespace CE::Runtime {
                     published = true;
                     ++diagnostics_.published;
                 }
+                const auto requested_pacing = settings_.snapshot();
+                if (requested_pacing.frame_pacing_revision != frame_pacing_revision) {
+                    pacing = FramePacer(requested_pacing.frame_pacing);
+                    frame_pacing_revision = requested_pacing.frame_pacing_revision;
+                }
                 if (published && pacing.due(FramePacer::Clock::now()) && window_selection_current(selected_window)) {
                     phase_ = "render_present";
                     pacing.frame_started(FramePacer::Clock::now());
@@ -610,7 +630,9 @@ namespace CE::Runtime {
                      render_deadline, now + resource_maintenance_interval}
                 );
                 scheduler_->wake.wait_until(lock, deadline, [&] {
-                    return stop_source_.stop_requested() || engine_.platform_dispatcher().has_pending() || shutdown_->has_pending();
+                    const auto requested = settings_.snapshot();
+                    return stop_source_.stop_requested() || engine_.platform_dispatcher().has_pending() || shutdown_->has_pending() ||
+                           requested.timing_revision != timing_revision || requested.frame_pacing_revision != frame_pacing_revision;
                 });
             }
         } catch (...) {
@@ -808,15 +830,26 @@ namespace CE::Runtime {
                     }
                     const auto started_at = ::CE::Runtime::Simulation::Clock::now();
                     ::CE::Input::Accumulator accumulator(previous_poll, started_at);
-                    ::CE::Runtime::Simulation::Scheduler timing(timing_, started_at);
+                    const auto initial_settings = settings_.snapshot();
+                    ::CE::Runtime::Simulation::Scheduler timing(initial_settings.timing, started_at);
+                    auto timing_revision = initial_settings.timing_revision;
                     std::vector<std::shared_ptr<const Input::PollSnapshot>> polls;
                     while (!stop_source_.stop_requested()) {
+                        const auto requested_timing = settings_.snapshot();
+                        if (requested_timing.timing_revision != timing_revision) {
+                            timing = Simulation::Scheduler(requested_timing.timing, Simulation::Clock::now());
+                            timing_revision = requested_timing.timing_revision;
+                        }
                         {
                             std::unique_lock lock(scheduler_->mutex);
-                            scheduler_->wake.wait_until(lock, timing.next_update_at(), [&] { return stop_source_.stop_requested(); });
+                            scheduler_->wake.wait_until(lock, timing.next_update_at(), [&] {
+                                return stop_source_.stop_requested() || settings_.snapshot().timing_revision != timing_revision;
+                            });
                             if (stop_source_.stop_requested())
                                 break;
                         }
+                        if (settings_.snapshot().timing_revision != timing_revision)
+                            continue;
                         const auto batch = timing.advance(::CE::Runtime::Simulation::Clock::now());
                         observe_timing(batch);
                         bool updated = false;
@@ -906,6 +939,7 @@ namespace CE::Runtime {
                     }
                     shutdown_->force(ShutdownCause::Failure);
                 }
+                settings_.close();
                 // Release unexecuted simulation captures on their owner while
                 // game/resources still exist, before publishing worker_done.
                 const auto finish_simulation = [&](const char* phase, auto&& operation) {
@@ -975,7 +1009,9 @@ namespace CE::Runtime {
             scheduler_->wake.notify_all();
 
             std::optional<std::size_t> current_frame;
-            FramePacer pacing(frame_pacing_);
+            const auto initial_settings = settings_.snapshot();
+            FramePacer pacing(initial_settings.frame_pacing);
+            auto frame_pacing_revision = initial_settings.frame_pacing_revision;
             // Full batches pause only polling. Rendering and recycling remain
             // available, and consumption wakes the platform to resume polling.
             while (!stop_source_.stop_requested()) {
@@ -1039,6 +1075,11 @@ namespace CE::Runtime {
                     }
                 }
 
+                const auto requested_pacing = settings_.snapshot();
+                if (requested_pacing.frame_pacing_revision != frame_pacing_revision) {
+                    pacing = FramePacer(requested_pacing.frame_pacing);
+                    frame_pacing_revision = requested_pacing.frame_pacing_revision;
+                }
                 std::optional<std::size_t> ready;
                 {
                     std::lock_guard lock(scheduler_->mutex);
@@ -1078,8 +1119,9 @@ namespace CE::Runtime {
                 const auto deadline = std::min({poll_deadline, render_deadline, now + resource_maintenance_interval});
                 scheduler_->wake.wait_until(lock, deadline, [&] {
                     if (stop_source_.stop_requested() || handoff.worker_done ||
-                        (handoff.ready && pacing.due(FramePacer::Clock::now())) ||
-                        engine_.platform_dispatcher().has_pending() || shutdown_->has_pending())
+                        settings_.snapshot().frame_pacing_revision != frame_pacing_revision ||
+                        (handoff.ready && pacing.due(FramePacer::Clock::now())) || engine_.platform_dispatcher().has_pending() ||
+                        shutdown_->has_pending())
                         return true;
                     // Consumption can reopen capacity before spacing has elapsed.
                     // Recompute the deadline instead of waiting on the old full batch.
