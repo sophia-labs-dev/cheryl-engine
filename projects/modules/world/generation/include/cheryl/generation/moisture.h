@@ -38,7 +38,7 @@ namespace ProcGen {
     };
     struct MoistureCell {
         double vapour_mm = 0, cloud_mm = 0, finite_surface_mm = 0;
-        double reference_kelvin = 280; // intensive reference-level air proxy, not water mass
+        double reference_kelvin = 280; // intensive reference-level air proxy; initial range [180,600] K, not water mass
         bool operator==(const MoistureCell&) const = default;
     };
     struct MoistureModel {

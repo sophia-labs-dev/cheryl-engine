@@ -81,6 +81,10 @@ namespace ProcGen {
         SolarCalendar calendar;
         ClimateModel model;
         std::uint32_t model_version = 1, numerics_version = 1, surface_version = 1;
+        // Optional first/last-row climate latitudes in [-90,90], sampled linearly.
+        // Supports compressed game-world latitude bands independently of metric
+        // terrain/weather pitch; it does not change the regional longitude frame.
+        std::optional<std::array<double, 2>> latitude_band = std::nullopt;
         bool operator==(const ClimateContext&) const = default;
     };
     struct ClimateInput {
@@ -165,7 +169,8 @@ namespace ProcGen {
     // Regional equirectangular tangent approximation on sphere R=6371000m.
     // Cell centres symmetric around stated centre; axis0 east, row sign explicit.
     // Width/height<=regional_max_axis, whole footprint<=256km each axis; centre latitude<=60deg,
-    // all samples<=65deg, no dateline crossing. dx/dy[1,10000]m; positive tick<=1000m;
+    // samples<=65deg by default (latitude_band instead maps rows within [-90,90]),
+    // no dateline crossing. dx/dy[1,10000]m; positive tick<=1000m;
     // transformed z/datum within[-12000,12000]m; |slopes|<=10. No global projection.
     // Invalid scalar/array values checked before cell allocation. All failure
     // paths leave inputs/held results unchanged; bad_alloc/programming exceptions

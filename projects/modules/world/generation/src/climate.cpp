@@ -90,6 +90,8 @@ namespace ProcGen {
                 static_cast<double>(d.extents()[1]) * f.dy_metres > regional_max_extent_metres)
                 fail(FailureKind::unsupported, ClimateReason::projection);
             calendar_ok(c.calendar);
+            if (c.latitude_band && (!within((*c.latitude_band)[0], -90, 90) || !within((*c.latitude_band)[1], -90, 90)))
+                fail(FailureKind::invalid_input, ClimateReason::frame);
             const auto& m = c.model;
             if (!within(m.solar_w_m2, 0, 2000) || !within(m.transmission, 0, 1) || !within(m.cooling_floor_kelvin, 250, 350) ||
                 !within(m.cooling_w_m2_kelvin, 10, 100) || !within(m.lapse_kelvin_per_metre, 0, 0.01) ||
@@ -106,7 +108,8 @@ namespace ProcGen {
         struct Physical {
             double z, east_slope, north_slope, latitude, longitude;
         };
-        Physical physical(ClimateInput in, const RegionalFrame& f, Index i) {
+        Physical physical(ClimateInput in, const ClimateContext& context, Index i) {
+            const auto& f = context.frame;
             const Index w = in.domain.extents()[0], h = in.domain.extents()[1], x = i % w, y = i / w;
             const auto z = [&](Index cell) {
                 return f.datum_metres + f.tick_metres * static_cast<double>(in.heights[static_cast<std::size_t>(cell)]);
@@ -119,15 +122,18 @@ namespace ProcGen {
             const double sign = f.north == RowNorth::increasing ? 1 : -1;
             const double east = (static_cast<double>(x) - static_cast<double>(w - 1) / 2) * f.dx_metres;
             const double north = sign * (static_cast<double>(y) - static_cast<double>(h - 1) / 2) * f.dy_metres;
+            const auto latitude = context.latitude_band
+                ? std::lerp((*context.latitude_band)[0], (*context.latitude_band)[1], h == 1 ? .5 : static_cast<double>(y) / static_cast<double>(h - 1))
+                : f.centre_latitude_degrees + north / radius / rad;
             return {
-                z(i), east_slope, sign * row_slope, f.centre_latitude_degrees + north / radius / rad,
+                z(i), east_slope, sign * row_slope, latitude,
                 f.centre_longitude_degrees + east / (radius * std::cos(f.centre_latitude_degrees * rad)) / rad
             };
         }
-        void physical_ok(const Physical& p) {
+        void physical_ok(const Physical& p, bool latitude_band) {
             if (!within(p.z, -12'000, 12'000) || !within(p.east_slope, -10, 10) || !within(p.north_slope, -10, 10))
                 fail(FailureKind::unsupported, ClimateReason::heights);
-            if (!within(p.latitude, -65, 65) || !within(p.longitude, -180, 180))
+            if (!within(p.latitude, latitude_band ? -90 : -65, latitude_band ? 90 : 65) || !within(p.longitude, -180, 180))
                 fail(FailureKind::unsupported, ClimateReason::projection);
         }
         static_assert(sizeof(ClimateCell) == 184 && sizeof(Height) == 4 && sizeof(double) == 8);
@@ -203,14 +209,14 @@ namespace ProcGen {
             for (Index i = 0; i < req.cells; ++i) {
                 charge(work, 8);
                 surface_ok(input.surface[static_cast<std::size_t>(i)]);
-                physical_ok(physical(input, c.frame, i));
+                physical_ok(physical(input, c, i), c.latitude_band.has_value());
             }
             charge(work, req.cells); // account output value-initialization before allocation
             std::vector<ClimateCell> cells(static_cast<std::size_t>(req.cells));
             ClimateMeasurements m{12'000, -12'000, 1000, 0, 0, 0, 0, 0, 0};
             for (Index i = 0; i < req.cells; ++i) {
                 charge(work, 23);
-                const auto p = physical(input, c.frame, i);
+                const auto p = physical(input, c, i);
                 const auto s = input.surface[static_cast<std::size_t>(i)];
                 const auto sun = solar(c.calendar, tick, p.latitude, p.longitude);
                 const double norm = std::sqrt(1 + p.east_slope * p.east_slope + p.north_slope * p.north_slope);

@@ -95,7 +95,7 @@ namespace ProcGen {
             return m.lapse_kelvin_per_metre * (b.cells()[i].z_metres - m.reference_metres);
         }
         bool valid_flow(const FlowCell& f, const ClimateBaseline& b, std::size_t i, const WeatherModel& m) {
-            return range(f.surface_kelvin, 1, 1000) && range(f.surface_kelvin + lapse(b, i), 249, 601) &&
+            return range(f.surface_kelvin, 1, 1000) && range(f.surface_kelvin + lapse(b, i), 179, 601) &&
                    range(f.potential, -10000, 10000) && std::isfinite(f.east_m_s) && std::isfinite(f.north_m_s) &&
                    std::hypot(f.east_m_s, f.north_m_s) <= m.maximum_wind_m_s;
         }

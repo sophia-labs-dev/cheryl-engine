@@ -204,6 +204,16 @@ namespace {
         near(compensated.cells()[4].z_metres, b.cells()[4].z_metres);
         near(compensated.cells()[4].air_reference_kelvin, b.cells()[4].air_reference_kelvin);
         CHECK(f.heights != before); // original source remains owned by caller, transform never edits it
+        c.latitude_band = std::array<double, 2>{80, -80};
+        auto bands = make(f, c);
+        near(bands.cells()[0].latitude_degrees, 80);
+        near(bands.cells()[4].latitude_degrees, 0);
+        near(bands.cells()[8].latitude_degrees, -80);
+        CHECK(bands.cells()[0].sun != bands.cells()[8].sun);
+        c.latitude_band = std::array<double, 2>{91, -80};
+        error_is(derive_climate(f.input(), c, 12, budget), FailureKind::invalid_input, ClimateReason::frame);
+        c.latitude_band = std::array<double, 2>{80, std::numeric_limits<double>::quiet_NaN()};
+        error_is(derive_climate(f.input(), c, 12, budget), FailureKind::invalid_input, ClimateReason::frame);
     }
     void ridge_case() {
         auto f = fixture(3, 1);

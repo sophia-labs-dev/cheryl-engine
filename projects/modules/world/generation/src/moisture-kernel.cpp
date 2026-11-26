@@ -27,7 +27,7 @@ namespace ProcGen::MoistureDetail {
     }
     bool valid_cell(const MoistureCell& a, const ClimateBaseline& b, std::size_t i, bool initial) {
         return range(a.vapour_mm, 0, 1e12) && range(a.cloud_mm, 0, 1e12) && range(a.finite_surface_mm, 0, 1e12) &&
-               range(a.reference_kelvin, initial ? 250 : 249, initial ? 600 : 601) &&
+               range(a.reference_kelvin, initial ? 180 : 179, initial ? 600 : 601) &&
                range(local_temperature(a.reference_kelvin, b, i), 1, 2000) &&
                (a.finite_surface_mm == 0 || b.cells()[i].surface.finite_water_fraction > 0);
     }
