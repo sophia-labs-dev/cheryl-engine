@@ -5,11 +5,13 @@
 #include "framebuffer-size.h"
 #include "viewport.h"
 #include <core/subsystems/event-channel.h>
+#include <internals/exceptions.h>
 
 #include <enums.h>
 #include <optional>
 #include <chrono>
 #include <cstdint>
+#include <string>
 
 namespace CE::Platform {
     /** Display-owned window accessed on the platform owner. Logical dimensions use
@@ -33,6 +35,13 @@ namespace CE::Platform {
         virtual void resize(int width, int height) = 0;
         virtual void set_mode(::CE::Platform::WindowMode mode) = 0;
         virtual void hide_cursor(bool hide) const = 0;
+        [[nodiscard]] virtual bool supports_clipboard() const noexcept { return false; }
+        [[nodiscard]] virtual std::string clipboard_text() const {
+            throw ::CE::Exceptions::failed_operation(CE_HERE, "The window does not support clipboard text");
+        }
+        virtual void set_clipboard_text(const std::string&) {
+            throw ::CE::Exceptions::failed_operation(CE_HERE, "The window does not support clipboard text");
+        }
     };
 
     /** Payload of window_resized_event and legacy "window-resized": copied pixels and a display-borrowed
@@ -128,4 +137,18 @@ namespace CE::Platform {
  * @param hide True hides the native cursor; false shows it.
  * Visibility does not imply relative pointer capture or locked motion.
  * @see [Detailed guide](cheryl-guide:runtime/display-and-window-contract)
+ */
+
+/** @fn bool CE::Platform::Window::supports_clipboard() const noexcept
+ * Query optional native clipboard-text support on the platform owner. The default is false.
+ */
+
+/** @fn std::string CE::Platform::Window::clipboard_text() const
+ * Copy UTF-8 clipboard text on the platform owner. Empty or non-text content returns an empty string.
+ * Unsupported backends and native failures throw failed_operation; the returned bytes are owned independently.
+ */
+
+/** @fn void CE::Platform::Window::set_clipboard_text(const std::string& text)
+ * Copy NUL-free UTF-8 text to the native clipboard on the platform owner; an empty string clears its text.
+ * The input is borrowed only during the call. Unsupported backends and native failures throw failed_operation.
  */

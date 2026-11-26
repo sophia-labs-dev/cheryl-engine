@@ -6,6 +6,7 @@
 #include <ui/rmlui/session.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <RmlUi/Core/Elements/ElementFormControlTextArea.h>
 
 #include <initializer_list>
 
@@ -410,23 +411,25 @@ TEST(DemoConsoleInput, SuggestionArrowsAndHistory) {
     EXPECT_EQ(routed.practice.host->price(), 7u);
 }
 
-TEST(DemoConsoleInput, ScrollbackAndTitleKeepPromptFocus) {
+TEST(DemoConsoleInput, ScrollbackFocusAndTitleRestoresPrompt) {
     RoutedConsole routed;
     routed.route({key(KeyboardKey::GraveAccent).data});
     auto* field = dynamic_cast<Rml::ElementFormControlInput*>(routed.console->GetElementById("console-command"));
-    auto* output = routed.console->GetElementById("console-output");
+    auto* output = dynamic_cast<Rml::ElementFormControlTextArea*>(routed.console->GetElementById("console-output"));
     auto* title = routed.console->GetElementById("console-move");
     ASSERT_NE(field, nullptr);
     ASSERT_NE(output, nullptr);
     ASSERT_NE(title, nullptr);
+    const auto log = output->GetValue();
     routed.click(routed.point(*output));
-    EXPECT_EQ(routed.session.context().GetFocusElement(), field);
+    EXPECT_EQ(routed.session.context().GetFocusElement(), output);
     routed.route({Events::Text{U'e'}});
-    EXPECT_EQ(field->GetValue(), "e");
+    EXPECT_TRUE(field->GetValue().empty());
+    EXPECT_EQ(output->GetValue(), log);
     routed.click(routed.point(*title));
     EXPECT_EQ(routed.session.context().GetFocusElement(), field);
     routed.route({Events::Text{U'c'}});
-    EXPECT_EQ(field->GetValue(), "ec");
+    EXPECT_EQ(field->GetValue(), "c");
     EXPECT_TRUE(routed.view->visible());
     EXPECT_TRUE(routed.session.owns_keyboard_focus());
     EXPECT_TRUE(routed.model.entries().empty());
@@ -493,18 +496,18 @@ TEST(DemoConsoleInput, ScrolledOutputAndFollowLatest) {
     routed.model.pump();
     ASSERT_EQ(routed.practice.host->price(), 6789u);
     routed.route({key(KeyboardKey::GraveAccent).data});
-    auto* output = routed.console->GetElementById("console-output");
+    auto* output = dynamic_cast<Rml::ElementFormControlTextArea*>(routed.console->GetElementById("console-output"));
     ASSERT_NE(output, nullptr);
-    EXPECT_NE(output->GetInnerRML().find("] set practice.heal_price 6789"), Rml::String::npos);
-    EXPECT_NE(output->GetInnerRML().find("effective: 6789"), Rml::String::npos);
+    EXPECT_NE(output->GetValue().find("] set practice.heal_price 6789"), Rml::String::npos);
+    EXPECT_NE(output->GetValue().find("effective: 6789"), Rml::String::npos);
     routed.model.help("set");
     routed.route({});
-    EXPECT_NE(output->GetInnerRML().find("4294967295"), Rml::String::npos);
+    EXPECT_NE(output->GetValue().find("4294967295"), Rml::String::npos);
     EXPECT_FALSE(routed.model.submit("missing.command \"<\xe6\xb0\xb4\xf0\x9f\x8c\xb1>\""));
     routed.route({});
-    const auto rendered = output->GetInnerRML();
+    const auto rendered = output->GetValue();
     EXPECT_NE(rendered.find("Error: unknown command"), Rml::String::npos);
-    EXPECT_NE(rendered.find("&lt;\xe6\xb0\xb4\xf0\x9f\x8c\xb1&gt;"), Rml::String::npos);
+    EXPECT_NE(rendered.find("<\xe6\xb0\xb4\xf0\x9f\x8c\xb1>"), Rml::String::npos);
     routed.route({});
     ASSERT_GT(output->GetScrollHeight(), output->GetClientHeight());
     output->SetScrollTop(0);
@@ -515,7 +518,7 @@ TEST(DemoConsoleInput, ScrolledOutputAndFollowLatest) {
     routed.route({});
     routed.route({});
     EXPECT_EQ(output->GetScrollTop(), 0);
-    EXPECT_NE(output->GetInnerRML().find("effective: 6790"), Rml::String::npos);
+    EXPECT_NE(output->GetValue().find("effective: 6790"), Rml::String::npos);
     routed.route({key(KeyboardKey::End, Events::ButtonPhase::Press, Modifiers::Control).data});
     routed.route({});
     routed.route({});
@@ -532,7 +535,7 @@ TEST(DemoConsoleInput, ScrolledOutputAndFollowLatest) {
     routed.route({});
     routed.route({});
     EXPECT_GE(output->GetScrollTop() + output->GetClientHeight(), output->GetScrollHeight() - 2);
-    EXPECT_NE(output->GetInnerRML().find("effective: 6791"), Rml::String::npos);
+    EXPECT_NE(output->GetValue().find("effective: 6791"), Rml::String::npos);
     for (unsigned index = 0; index < 4; ++index) {
         ASSERT_TRUE(routed.model.submit("echo live output " + std::to_string(index)));
         routed.route({});
