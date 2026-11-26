@@ -6,9 +6,14 @@
 
 namespace ProcGenTestAllocation {
     thread_local bool denied = false;
+    thread_local std::stop_source* stop_on_next_allocation = nullptr;
 }
 void* operator new(std::size_t size) {
     if (ProcGenTestAllocation::denied) throw std::bad_alloc();
+    if (auto* stop = ProcGenTestAllocation::stop_on_next_allocation) {
+        ProcGenTestAllocation::stop_on_next_allocation = nullptr;
+        static_cast<void>(stop->request_stop());
+    }
     if (void* pointer = std::malloc(size == 0 ? 1 : size)) return pointer;
     throw std::bad_alloc();
 }

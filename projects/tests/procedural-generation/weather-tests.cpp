@@ -616,6 +616,29 @@ namespace {
         CHECK(saved.report.moisture.transfers.data() != out.report.moisture.transfers.data());
         CHECK(saved.report.trajectory.size() == 3);
     }
+    void cancel() {
+        const auto b = flat(8, 8);
+        const auto old = start(b);
+        const auto snapshot = old;
+        WeatherWorkspace scratch;
+        std::stop_source source;
+        CHECK(source.request_stop());
+        const auto refused = advance_weather(old, b, 3, weather_hard_limits, scratch, source.get_token());
+        CHECK(!refused);
+        CHECK(refused.error().kind == FailureKind::cancelled);
+        CHECK(refused.error().reason == WeatherReason::cancelled);
+        CHECK(refused.error().work == 0);
+        CHECK(old.tick() == snapshot.tick());
+        CHECK(std::ranges::equal(old.water(), snapshot.water()));
+        CHECK(std::ranges::equal(old.flow(), snapshot.flow()));
+        const auto standard = advance_weather(old, b, 3, weather_hard_limits).value();
+        const auto resumed = advance_weather(old, b, 3, weather_hard_limits, scratch, {}).value();
+        CHECK(std::ranges::equal(standard.state.water(), resumed.state.water()));
+        CHECK(std::ranges::equal(standard.state.flow(), resumed.state.flow()));
+        CHECK(standard.state.usage().work == resumed.state.usage().work);
+        CHECK(standard.state.tick() == resumed.state.tick());
+        ledger(old, resumed);
+    }
 
 }
 int main(int argc, char** argv) {
@@ -645,6 +668,8 @@ int main(int argc, char** argv) {
             limits();
         else if (n == "weather_ownership")
             ownership();
+        else if (n == "weather_cancel")
+            cancel();
         else
             throw std::runtime_error("unknown weather case");
         std::cout << "PASS " << n << ": " << assertions << " assertions\n";

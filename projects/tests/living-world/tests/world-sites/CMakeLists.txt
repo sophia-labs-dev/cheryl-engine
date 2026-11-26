@@ -20,7 +20,7 @@ foreach(sites_target IN ITEMS living-world-sites-fixtures tests-world-sites livi
         target_compile_options(${sites_target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror)
     endif()
 endforeach()
-foreach(sites_case IN ITEMS literal generated water excavation invalid budgets lifetime fences retention)
+foreach(sites_case IN ITEMS literal generated layered water excavation invalid budgets lifetime fences retention)
     add_test(NAME "living-world.sites.${sites_case}" COMMAND tests-world-sites "${sites_case}")
     set_tests_properties("living-world.sites.${sites_case}" PROPERTIES TIMEOUT 30 LABELS "living-world;sites")
 endforeach()

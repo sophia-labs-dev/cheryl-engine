@@ -17,7 +17,8 @@ namespace ProcGen {
         substeps,
         history,
         numeric,
-        weather
+        weather,
+        cancelled
     };
     struct RegionalFailure {
         FailureKind kind;
@@ -76,6 +77,7 @@ namespace ProcGen {
         friend CE_GENERATION_API RegionalResult<RegionalState> resume_regional(const RegionalCheckpoint&, const ClimateBaseline&, RegionalBudgets);
         friend CE_GENERATION_API RegionalResult<RegionalAdvance> advance_regional(const RegionalState&, Index, RegionalBudgets);
         friend CE_GENERATION_API RegionalResult<RegionalAdvance> advance_regional(const RegionalState&, Index, RegionalBudgets, WeatherWorkspace&);
+        friend CE_GENERATION_API RegionalResult<RegionalAdvance> advance_regional(const RegionalState&, Index, RegionalBudgets, WeatherWorkspace&, std::stop_token);
     public:
         static constexpr std::string_view algorithm = "outer_tick_soil_weather";
         [[nodiscard]] const WeatherState& weather() const { return weather_; }
@@ -145,6 +147,11 @@ namespace ProcGen {
     // Whole request is transactional; <=10 ticks/64 inner steps, no hidden catchup.
     [[nodiscard]] CE_GENERATION_API RegionalResult<RegionalAdvance> advance_regional(const RegionalState&, Index ticks, RegionalBudgets);
     [[nodiscard]] CE_GENERATION_API RegionalResult<RegionalAdvance> advance_regional(const RegionalState&, Index ticks, RegionalBudgets, WeatherWorkspace&);
+    // Checks cancellation before allocation and between soil/weather ticks,
+    // forwarding it to weather substeps. Cancellation publishes no partial state
+    // and preserves the input; scratch may be reused by the next request.
+    [[nodiscard]] CE_GENERATION_API RegionalResult<RegionalAdvance>
+    advance_regional(const RegionalState&, Index ticks, RegionalBudgets, WeatherWorkspace&, std::stop_token);
     [[nodiscard]] CE_GENERATION_API RegionalResult<RegionalCheckpoint> capture_regional(const RegionalState&, RegionalBudgets);
     [[nodiscard]] CE_GENERATION_API RegionalResult<RegionalState>
     resume_regional(const RegionalCheckpoint&, const ClimateBaseline& expected, RegionalBudgets);

@@ -14,6 +14,7 @@ add_library(${TARGET_LIB_MODULE_GENERATION} ${CHERYL_LIBRARY_TYPE}
 add_library(Cheryl::Generation ALIAS ${TARGET_LIB_MODULE_GENERATION})
 cheryl_register_public_component(${TARGET_LIB_MODULE_GENERATION} FEATURE CHERYL_HAS_GENERATION)
 target_compile_features(${TARGET_LIB_MODULE_GENERATION} PUBLIC cxx_std_23)
+target_compile_definitions(${TARGET_LIB_MODULE_GENERATION} PRIVATE CE_GENERATION_LOGGING)
 target_include_directories(${TARGET_LIB_MODULE_GENERATION}
     PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/cheryl/generation")

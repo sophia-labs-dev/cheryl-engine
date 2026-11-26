@@ -124,7 +124,9 @@ namespace CE::LivingWorld::Sites {
     Result<std::shared_ptr<const Baseline>> Baseline::generated(Index identity, const ProcGen::Elevation& elevation, Budget budget) {
         const auto& replay = elevation.descriptor();
         if (identity == 0 || replay.domain.dimensions() != 2 || elevation.heights().size() != replay.domain.cells()
-            || replay.version != 1 || replay.algorithm != ProcGen::ElevationAlgorithm::lattice_bilinear) {
+            || replay.version != 1 || (replay.algorithm != ProcGen::ElevationAlgorithm::lattice_bilinear
+                && replay.algorithm != ProcGen::ElevationAlgorithm::layered_value)
+            || !ProcGen::elevation_requirements(replay.domain, replay.requested, replay.algorithm)) {
             return std::unexpected(fail(Error::invalid_baseline));
         }
         if (replay.domain.cells() > max_cells || !admitted(requirements(replay.domain.cells()), budget)) {

@@ -318,13 +318,121 @@ namespace {
         Elevation moved = std::move(copy);
         verify(moved);
     }
+    Elevation layered(std::array<Index, 2> extents, ElevationConfiguration config, StreamKey random = key) {
+        return generate_elevation(extents, random, config, elevation_hard_limits, ElevationAlgorithm::layered_value).value();
+    }
+    void layered_literal() {
+        const auto field = layered({4, 3}, {2, -7, 5, 2, 50, 20});
+        const std::array<Height, 12> expected{-5, -4, -6, -1, -5, -3, -4, -4, -5, -4, -2, -3};
+        CHECK(std::ranges::equal(field.heights(), expected));
+        CHECK(field.descriptor().algorithm == ElevationAlgorithm::layered_value);
+        CHECK(field.descriptor().version == 1);
+        CHECK((field.measurements() == ElevationMeasurements{-6, -1, 5}));
+        CHECK(field.usage().random_draws == 18);
+        CHECK(field.usage().work == 294);
+        CHECK(same(field, replay_elevation(field.descriptor()).value()));
+        auto generous = field.descriptor();
+        generous.budgets = elevation_hard_limits;
+        CHECK(same(field, replay_elevation(generous).value()));
+        const auto changed = layered({4, 3}, {2, -7, 5, 2, 50, 20}, {43, key.stage, key.stream});
+        CHECK(!std::ranges::equal(field.heights(), changed.heights()));
+        for (const auto extents : {std::array<Index, 2>{1, 1}, {1, 9}, {7, 1}, {9, 7}}) {
+            for (const Height value : {lowest, Height{-7}, Height{0}, highest}) {
+                const auto flat_field = layered(extents, {4096, value, value, 8, 1, 100});
+                CHECK((flat_field.measurements() == ElevationMeasurements{value, value, 0}));
+                CHECK(std::ranges::all_of(flat_field.heights(), [=](Height h) { return h == value; }));
+            }
+            const auto full = layered(extents, {4096, lowest, highest, 8, 100, 100});
+            CHECK(full.measurements().minimum >= lowest && full.measurements().maximum <= highest);
+            CHECK(same(full, replay_elevation(full.descriptor()).value()));
+        }
+    }
+    void layered_limits() {
+        const auto field = layered({4, 3}, {2, -7, 5, 2, 50, 20});
+        const auto needed = elevation_requirements(field.descriptor().domain, field.effective(), field.descriptor().algorithm).value();
+        CHECK((needed.lattice == std::array<Index, 2>{3, 2}));
+        CHECK(needed.cells == 12 && needed.lattice_samples == 18 && needed.storage_bytes == 4288 && needed.minimum_work == 294);
+        auto exact = field.descriptor();
+        exact.budgets = {needed.cells, needed.storage_bytes, needed.minimum_work};
+        CHECK(same(field, replay_elevation(exact).value()));
+        for (const auto reason : {ElevationReason::cells, ElevationReason::storage, ElevationReason::work}) {
+            auto lower = exact;
+            if (reason == ElevationReason::cells)
+                --lower.budgets.cells;
+            else if (reason == ElevationReason::storage)
+                --lower.budgets.storage_bytes;
+            else
+                --lower.budgets.work;
+            Deny deny;
+            error_is(replay_elevation(lower), FailureKind::budget_refused, reason);
+        }
+        for (const auto bad : {ElevationConfiguration{2, -7, 5, 0, 50, 20}, {2, -7, 5, 9, 50, 20},
+                              {2, -7, 5, 2, 0, 20}, {2, -7, 5, 2, 101, 20}, {2, -7, 5, 2, 50, 101}}) {
+            Deny deny;
+            error_is(elevation_requirements(exact.domain, bad, ElevationAlgorithm::layered_value), FailureKind::invalid_input,
+                     ElevationReason::detail);
+        }
+        {
+            Deny deny;
+            error_is(elevation_requirements(exact.domain, field.effective()), FailureKind::invalid_input, ElevationReason::detail);
+        }
+        auto version = exact;
+        version.version = 2;
+        {
+            Deny deny;
+            error_is(replay_elevation(version), FailureKind::unsupported, ElevationReason::version);
+        }
+        bool propagated = false;
+        try {
+            Deny deny;
+            static_cast<void>(replay_elevation(exact));
+        } catch (const std::bad_alloc&) {
+            propagated = true;
+        }
+        CHECK(propagated);
+        CHECK(std::ranges::equal(field.heights(), std::array<Height, 12>{-5, -4, -6, -1, -5, -3, -4, -4, -5, -4, -2, -3}));
+    }
+    void layered_geography() {
+        const auto large = Domain::checked(std::array<Index, 2>{640, 480}).value();
+        const ElevationConfiguration config{96, -180, 240, 5, 50, 20};
+        const auto needed = elevation_requirements(large, config, ElevationAlgorithm::layered_value).value();
+        CHECK(needed.cells <= elevation_hard_limits.cells);
+        CHECK(needed.storage_bytes <= elevation_hard_limits.storage_bytes);
+        CHECK(needed.minimum_work <= elevation_hard_limits.work);
+        const auto maximum = Domain::checked(std::array<Index, 2>{1024, 512}).value();
+        CHECK(elevation_requirements(maximum, config, ElevationAlgorithm::layered_value)->minimum_work <= elevation_hard_limits.work);
+        const auto coarse = layered({128, 96}, {32, -180, 240, 1, 50, 0});
+        const auto field = layered({128, 96}, {32, -180, 240, 5, 50, 20});
+        const auto ridge = layered({128, 96}, {32, -180, 240, 5, 50, 100});
+        const auto persistent = layered({128, 96}, {32, -180, 240, 5, 80, 20});
+        CHECK(!std::ranges::equal(field.heights(), coarse.heights()));
+        CHECK(!std::ranges::equal(field.heights(), ridge.heights()));
+        CHECK(!std::ranges::equal(field.heights(), persistent.heights()));
+        CHECK(same(field, replay_elevation(field.descriptor()).value()));
+        CHECK(field.measurements().minimum >= -180 && field.measurements().maximum <= 240);
+        const auto sea = measure_sea(field, 0, field.heights().size()).value();
+        CHECK(sea.land > 0 && sea.water > 0);
+        Index near_difference = 0, far_difference = 0;
+        for (Index y = 0; y < 96; ++y) {
+            for (Index x = 0; x < 96; ++x) {
+                const auto at = static_cast<std::size_t>(x + 128 * y);
+                near_difference += static_cast<Index>(std::abs(field.heights()[at] - field.heights()[at + 1]));
+                far_difference += static_cast<Index>(std::abs(field.heights()[at] - field.heights()[at + 32]));
+            }
+        }
+        CHECK(near_difference > 0);
+        CHECK(far_difference > 5 * near_difference); // pinned fixture retains broad, spatially coherent regions
+        const auto plan = elevation_requirements(field.descriptor().domain, field.effective(), field.descriptor().algorithm).value();
+        CHECK(field.usage().work == (2 + 9 * field.effective().detail_levels) * plan.cells +
+                                     2 * plan.lattice_samples + field.usage().random_draws);
+    }
 }
 int main(int argc, char** argv) {
     struct Case {
         std::string_view name;
         void (*run)();
     };
-    const std::array<Case, 8> cases{
+    const std::array<Case, 11> cases{
         {{"elevation_literal", literal},
          {"elevation_fields", fields},
          {"elevation_sea", sea},
@@ -332,7 +440,10 @@ int main(int argc, char** argv) {
          {"elevation_replay", replay},
          {"elevation_invalid", invalid},
          {"elevation_limits", limits},
-         {"elevation_ownership", ownership}}
+         {"elevation_ownership", ownership},
+         {"elevation_layered_literal", layered_literal},
+         {"elevation_layered_limits", layered_limits},
+         {"elevation_layered_geography", layered_geography}}
     };
     const std::string_view selection = argc == 2 ? argv[1] : "all";
     if (argc > 2) {

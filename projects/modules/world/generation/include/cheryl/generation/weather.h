@@ -1,6 +1,7 @@
 #pragma once
 #include <core/resources/memory/allocators/default-allocator.hpp>
 #include "moisture.h"
+#include <stop_token>
 
 namespace ProcGen {
     template <class T> using WeatherBuffer = std::vector<T, CE::Memory::Allocators::DefaultAllocator<T>>;
@@ -20,7 +21,8 @@ namespace ProcGen {
         speed,
         numeric,
         version,
-        forcing
+        forcing,
+        cancelled
     };
     struct WeatherFailure {
         FailureKind kind;
@@ -111,6 +113,7 @@ namespace ProcGen {
         start_weather(const ClimateBaseline&, std::span<const MoistureCell>, std::span<const FlowCell>, WeatherModel, MoistureBudgets);
         friend CE_GENERATION_API WeatherResult<WeatherAdvance> advance_weather(const WeatherState&, const ClimateBaseline&, Index, MoistureBudgets);
         friend CE_GENERATION_API WeatherResult<WeatherAdvance> advance_weather(const WeatherState&, const ClimateBaseline&, Index, MoistureBudgets, WeatherWorkspace&);
+        friend CE_GENERATION_API WeatherResult<WeatherAdvance> advance_weather(const WeatherState&, const ClimateBaseline&, Index, MoistureBudgets, WeatherWorkspace&, std::stop_token);
     public:
         WeatherState(const WeatherState& other)
         : baseline_(other.baseline_), water_(other.water_), flow_(other.flow_), model_(other.model_),
@@ -190,4 +193,10 @@ namespace ProcGen {
     [[nodiscard]] CE_GENERATION_API WeatherResult<WeatherAdvance> advance_weather(const WeatherState&, const ClimateBaseline&, Index ticks, MoistureBudgets);
     [[nodiscard]] CE_GENERATION_API WeatherResult<WeatherAdvance>
     advance_weather(const WeatherState&, const ClimateBaseline&, Index ticks, MoistureBudgets, WeatherWorkspace&);
+    // Cooperative cancellation is checked before allocation, at ticks/inner
+    // substeps and before publication. Returns cancelled without changing the
+    // input state; workspace remains reusable. An empty token preserves work and
+    // numerical results. Cancellation waits for the currently running substep.
+    [[nodiscard]] CE_GENERATION_API WeatherResult<WeatherAdvance>
+    advance_weather(const WeatherState&, const ClimateBaseline&, Index ticks, MoistureBudgets, WeatherWorkspace&, std::stop_token);
 }

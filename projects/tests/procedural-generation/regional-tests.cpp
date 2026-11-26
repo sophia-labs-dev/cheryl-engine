@@ -511,6 +511,57 @@ namespace {
         CHECK(pre.checkpoint.weather.tick() == 0);
     }
 }
+namespace {
+    void cancel() {
+        const auto old = C::literal();
+        const auto snapshot = old;
+        WeatherWorkspace scratch;
+        std::stop_source source;
+        CHECK(source.request_stop());
+        {
+            struct Deny {
+                bool previous = RegionalAllocation::denied;
+                Deny() { RegionalAllocation::denied = true; }
+                ~Deny() { RegionalAllocation::denied = previous; }
+            } deny;
+            const auto refused = advance_regional(old, 3, regional_hard_limits, scratch, source.get_token());
+            CHECK(!refused);
+            CHECK(refused.error().kind == FailureKind::cancelled);
+            CHECK(refused.error().reason == RegionalReason::cancelled);
+            CHECK(refused.error().work == 0);
+        }
+        CHECK(C::same(old, snapshot));
+        // Controlled request after entry/admission, during private candidate
+        // allocation. No timer or scheduling assumption decides cancellation.
+        struct StopOnAllocation {
+            std::stop_source source;
+            StopOnAllocation() { RegionalAllocation::stop_on_next_allocation = &source; }
+            ~StopOnAllocation() { RegionalAllocation::stop_on_next_allocation = nullptr; }
+        };
+        {
+            StopOnAllocation during;
+            const auto refused = advance_regional(old, 3, regional_hard_limits, scratch, during.source.get_token());
+            CHECK(!refused && refused.error().kind == FailureKind::cancelled);
+            CHECK(refused.error().reason == RegionalReason::cancelled && refused.error().work > 0);
+            CHECK(during.source.stop_requested());
+            CHECK(C::same(old, snapshot));
+        }
+        {
+            StopOnAllocation during;
+            const auto refused = advance_weather(old.weather(), old.weather().baseline(), 3, weather_hard_limits,
+                                                 scratch, during.source.get_token());
+            CHECK(!refused && refused.error().kind == FailureKind::cancelled);
+            CHECK(refused.error().reason == WeatherReason::cancelled && refused.error().work > 0);
+            CHECK(during.source.stop_requested());
+            CHECK(C::same(old, snapshot));
+        }
+        const auto standard = advance_regional(old, 3, regional_hard_limits).value();
+        const auto resumed = advance_regional(old, 3, regional_hard_limits, scratch, {}).value();
+        CHECK(C::same(standard.state, resumed.state));
+        CHECK(standard.state.usage().work == resumed.state.usage().work);
+        assertions += C::inspect(old, resumed);
+    }
+}
 int main(int argc, char** argv) {
     try {
         if (argc != 2)
@@ -542,6 +593,8 @@ int main(int argc, char** argv) {
             ownership();
         else if (n == "regional_host")
             host();
+        else if (n == "regional_cancel")
+            cancel();
         else
             throw std::runtime_error("unknown regional case");
         std::cout << "PASS " << n << ": " << assertions << " assertions\n";

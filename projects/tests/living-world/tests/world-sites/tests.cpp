@@ -40,6 +40,33 @@ namespace CE::LivingWorld::Sites::Fixture {
             const auto empty = take(select_and_assess(setup.water.stamp(), setup.water, {0, 0, 0, 1}, ProcGen::settlement_hard_limits));
             check(empty.requested() == 0 && empty.achieved() == 0 && !empty.water_search_complete(), "empty successful batch");
         }
+        void layered_case() {
+            const std::array<Index, 2> extents{5, 4};
+            const ProcGen::ElevationConfiguration options{3, 10, 10, 3, 50, 20};
+            const auto elevation = take(ProcGen::generate_elevation(extents, {42, 7, 1}, options,
+                ProcGen::elevation_hard_limits, ProcGen::ElevationAlgorithm::layered_value));
+            const auto baseline = take(Baseline::generated(1, elevation));
+            check(baseline->matches(elevation), "layered elevation descriptor and heights remain owned");
+            check(std::ranges::equal(baseline->heights(), elevation.heights()), "layered baseline retains exact elevations");
+            const auto replayed = take(ProcGen::replay_elevation(elevation.descriptor()));
+            check(baseline->matches(replayed), "layered replay retains exact site baseline identity");
+            const Stamp stamp{{1, 1}, baseline, {2, 5, 4, 0, 0}, 7, 4, 1};
+            const auto water = take(WaterFacts::make(stamp, bindings(stamp), facts()));
+            const auto batch = take(select_and_assess(elevation, stamp, water, {3, 0, 0, 1}, ProcGen::settlement_hard_limits));
+            check(batch.achieved() == 3 && batch.sites()[0].terrain == ProcGen::SettlementSite{6, 1, 1, 0, 10},
+                "layered baseline reaches the real terrain selector");
+            check(batch.count(Verdict::suitable) == 1 && batch.count(Verdict::unsuitable) == 1
+                && batch.count(Verdict::unknown) == 1, "layered selector preserves water assessment");
+            const auto legacy = take(ProcGen::generate_elevation(extents, {42, 7, 1}, {3, 10, 10}, ProcGen::elevation_hard_limits));
+            check(!baseline->matches(legacy), "identical heights with another algorithm retain distinct replay identity");
+            auto changed = options;
+            changed.ridge_strength = 80;
+            const auto different_options = take(ProcGen::generate_elevation(extents, {42, 7, 1}, changed,
+                ProcGen::elevation_hard_limits, ProcGen::ElevationAlgorithm::layered_value));
+            check(!baseline->matches(different_options), "layered options remain part of site baseline identity");
+            refused(Baseline::generated(0, elevation), Error::invalid_baseline);
+            refused(Baseline::generated(1, elevation, {0, 0}), Error::budget);
+        }
         void water_case() {
             const auto setup = generated();
             auto live = owner(setup);
@@ -267,6 +294,7 @@ namespace CE::LivingWorld::Sites::Fixture {
     void run(std::string_view name) {
         if (name == "literal") { literal_case(); }
         else if (name == "generated") { generated_case(); }
+        else if (name == "layered") { layered_case(); }
         else if (name == "water") { water_case(); }
         else if (name == "excavation") { excavation_case(); }
         else if (name == "invalid") { invalid_case(); }

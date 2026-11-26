@@ -5,7 +5,7 @@
 
 namespace ProcGen {
     using Height = std::int32_t;
-    enum class ElevationReason { dimensions, extent, spacing, height_range, overflow, cells, storage, work, algorithm, version, index };
+    enum class ElevationReason { dimensions, extent, spacing, height_range, overflow, cells, storage, work, algorithm, version, index, detail };
     struct ElevationFailure {
         FailureKind kind;
         ElevationReason reason;
@@ -14,21 +14,26 @@ namespace ProcGen {
     template <class T> using ElevationResult = std::expected<T, ElevationFailure>;
     [[nodiscard]] CE_GENERATION_API std::string_view elevation_reason_text(ElevationReason reason);
     inline constexpr Index elevation_max_spacing = 4096;
-    inline constexpr CaveBudgets elevation_hard_limits{world_max_cells, 8 * 1024 * 1024, 16'000'000};
+    inline constexpr Index elevation_max_detail_levels = 8;
+    inline constexpr CaveBudgets elevation_hard_limits{world_max_cells, 8 * 1024 * 1024, 32'000'000};
     inline constexpr std::uint64_t elevation_lattice_stage = 0x656c65766174696f;
+    inline constexpr std::uint64_t elevation_layer_stage = 0x656c65766c617965;
     struct ElevationConfiguration {
         Index spacing = 4;             // integer lattice pitch along both axes, in [1,4096] cells
         Height low = -100, high = 100; // inclusive anchor height interval, never normalized
+        Index detail_levels = 1; // layered_value: [1,8] independently sampled scales, pitch halves down to one
+        std::uint32_t persistence = 50; // layered_value: [1,100] percent of the previous scale's weight
+        std::uint32_t ridge_strength = 0; // layered_value: [0,100] percent folded-ridge blend on detail scales
         bool operator==(const ElevationConfiguration&) const = default;
     };
-    enum class ElevationAlgorithm : std::uint32_t { lattice_bilinear = 1 };
+    enum class ElevationAlgorithm : std::uint32_t { lattice_bilinear = 1, layered_value = 2 };
     struct ElevationReplay {
         Domain domain;
         StreamKey random;
         ElevationConfiguration requested;
         CaveBudgets budgets;
         ElevationAlgorithm algorithm = ElevationAlgorithm::lattice_bilinear;
-        std::uint32_t version = 1;
+        std::uint32_t version = 1; // numerical recipe version within the selected algorithm
         bool operator==(const ElevationReplay&) const = default;
     };
     struct ElevationRequirements {
@@ -76,17 +81,35 @@ namespace ProcGen {
     // Unit axes have one anchor. Peak4096+4*C+4*L, not RSS. Work minimum7*C+3*L;
     // actual7*C+2*L+raw draws. Every rejection draw consumes work too.
     [[nodiscard]] CE_GENERATION_API ElevationResult<ElevationRequirements> elevation_requirements(const Domain& domain, ElevationConfiguration config);
+    // layered_value/v1 keeps the first lattice shape in lattice and sums all
+    // scales in lattice_samples. Peak4096+12*C+4*max(L); minimum work is
+    // (2+9*detail_levels)*C+3*sum(L), with every extra rejection draw charged.
+    // lattice_bilinear requires the default detail options; it keeps V1 costs.
+    [[nodiscard]] CE_GENERATION_API ElevationResult<ElevationRequirements>
+    elevation_requirements(const Domain& domain, ElevationConfiguration config, ElevationAlgorithm algorithm);
     // V1 child stream: for_stage({derive_stream_state(random),lattice_stage,0}).
     // Sample nonnegative offsets in [0,high-low], x-fast lattice order, including
     // flat ranges/bound1. Interpolate four unsigned offsets with bilinear weights
     // totaling spacing^2; divide ONCE, then add low. This rounds toward -infinity,
     // not toward zero, including negative heights. Exact signed32 full range fits
-    // checked u64 intermediates at spacing<=4096. No range normalization/octaves.
+    // checked u64 intermediates at spacing<=4096. Bilinear V1 has no range
+    // normalization or detail scales; layered_value V1 is specified separately.
     // Sufficient budgets affect admission only. Invalid/unsupported/budget failure
     // publishes nothing; allocation/programming exceptions propagate.
     [[nodiscard]] CE_GENERATION_API ElevationResult<Elevation> replay_elevation(const ElevationReplay& replay);
     [[nodiscard]] CE_GENERATION_API ElevationResult<Elevation>
     generate_elevation(std::span<const Index> extents, StreamKey random, ElevationConfiguration config, CaveBudgets budget);
+    // Explicit algorithm selection; the four-argument overload stays bilinear.
+    // layered_value/v1 samples each scale from for_stage({derive_stream_state(random),
+    // elevation_layer_stage,level}), in x-fast order. Cubic smoothstep uses Q16
+    // integer fractions; interpolate unsigned offsets and floor each scale.
+    // The base weight is65536; each detail weight is max(1,previous*persistence/100).
+    // Details blend value with range-abs(2*value-range), then weights are summed
+    // and divided once before adding low. No output-range normalization or
+    // floating-point arithmetic; version1 fixes this numerical recipe.
+    [[nodiscard]] CE_GENERATION_API ElevationResult<Elevation>
+    generate_elevation(std::span<const Index> extents, StreamKey random, ElevationConfiguration config, CaveBudgets budget,
+                       ElevationAlgorithm algorithm);
     // Independent analysis: no allocation/mutation, one charged unit per cell,
     // exact early work admission; returned summary borrows nothing. Sea level is
     // analysis metadata, not an elevation generation/replay parameter.

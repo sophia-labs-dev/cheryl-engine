@@ -1,6 +1,7 @@
 #include "weather.h"
 #include "weather-kernel.h"
 #include "moisture-kernel.h"
+#include "progress.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -198,6 +199,8 @@ namespace ProcGen {
                 return "unsupported weather version";
             case WeatherReason::forcing:
                 return "unsupported forcing";
+            case WeatherReason::cancelled:
+                return "weather advance cancelled";
         }
         return "unknown weather refusal";
     }
@@ -279,8 +282,15 @@ namespace ProcGen {
     }
     WeatherResult<WeatherAdvance>
     advance_weather(const WeatherState& old, const ClimateBaseline& expected, Index ticks, MoistureBudgets budgets, WeatherWorkspace& scratch) {
+        return advance_weather(old, expected, ticks, budgets, scratch, {});
+    }
+    WeatherResult<WeatherAdvance>
+    advance_weather(const WeatherState& old, const ClimateBaseline& expected, Index ticks, MoistureBudgets budgets, WeatherWorkspace& scratch,
+                    std::stop_token stop) {
         Work work(std::min(budgets.work, weather_hard_limits.work));
         try {
+            if (stop.stop_requested())
+                fail(FailureKind::cancelled, WeatherReason::cancelled);
             const auto& b = old.baseline();
             const auto& d = b.descriptor().domain;
             const auto& frame = b.descriptor().context.frame;
@@ -336,6 +346,9 @@ namespace ProcGen {
                 fail(FailureKind::budget_refused, WeatherReason::work);
             if (!scratch.accepts(d))
                 fail(FailureKind::invalid_input, WeatherReason::shape);
+            if (stop.stop_requested())
+                fail(FailureKind::cancelled, WeatherReason::cancelled);
+            Progress::info("Weather: advancing tick {} to {} with {} substeps per tick across {} cells", old.tick(), end, n, r.cells);
             charge(work, add(mul(8, r.cells), add(mul(2, r.faces), r.vertices)));
             ClimateBaseline retained = b;
             WeatherBuffer<MoistureCell> water(old.water().begin(), old.water().end());
@@ -370,6 +383,8 @@ namespace ProcGen {
             const double unit = frame.dx_metres * frame.dy_metres / 1000;
             report.moisture.water.initial_m3 = water_total(water) * unit;
             for (Index outer = 0; outer < ticks; ++outer) {
+                if (stop.stop_requested())
+                    fail(FailureKind::cancelled, WeatherReason::cancelled);
                 charge(work);
                 const auto absolute = old.tick() + outer;
                 auto forcing = WeatherDetail::forcing(b, m, absolute, potential, force_east, force_north, work);
@@ -380,6 +395,8 @@ namespace ProcGen {
                     targets[i] = solar_target(b, i, absolute);
                 }
                 for (Index sub = 0; sub < n; ++sub) {
+                    if (stop.stop_requested())
+                        fail(FailureKind::cancelled, WeatherReason::cancelled);
                     for (std::size_t i = 0; i < water.size(); ++i) {
                         charge(work, 8);
                         auto& f = flow[i];
@@ -436,6 +453,8 @@ namespace ProcGen {
                             moved.error().kind, moved.error().reason == MoistureReason::work ? WeatherReason::work : WeatherReason::numeric
                         );
                     water.swap(next_water);
+                    if ((sub + 1) % std::max<Index>(1, (n + 3) / 4) == 0 || sub + 1 == n)
+                        Progress::info("Weather: tick {} substep {}/{} complete", absolute + 1, sub + 1, n);
                 }
                 WeatherTrajectory t{absolute + 1, 0, 0, 0, 0, 0, 0, 0, 0};
                 for (std::size_t i = 0; i < water.size(); ++i) {
@@ -456,9 +475,14 @@ namespace ProcGen {
                 t.potential_rms = std::sqrt(t.potential_rms / count);
                 t.water_m3 = water_total(water) * unit;
                 report.trajectory.push_back(t);
+                Progress::info("Weather: tick {} complete, mean surface {:.1f} K, maximum wind {:.1f} m/s", absolute + 1,
+                               t.mean_surface_kelvin, t.maximum_speed_m_s);
             }
+            if (stop.stop_requested())
+                fail(FailureKind::cancelled, WeatherReason::cancelled);
             charge(work, r.cells);
             finish(report.moisture, water, unit);
+            Progress::info("Weather: advance complete at tick {}, work {}", end, work.used());
             return WeatherAdvance{
                 WeatherState(
                     std::move(retained), std::move(water), std::move(flow), m, end, {work.used(), r.advance_storage_bytes, n, ticks * n},
@@ -469,6 +493,7 @@ namespace ProcGen {
         } catch (const Stop& s) {
             auto e = s.failure;
             e.work = work.used();
+            Progress::warn("Weather: advance stopped ({}, work {})", weather_reason_text(e.reason), e.work);
             return std::unexpected(e);
         }
     }

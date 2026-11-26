@@ -16,7 +16,7 @@ namespace ProcGen {
     inline constexpr std::size_t max_dimensions = 16;
     using Coordinate = std::array<Index, max_dimensions>;
 
-    enum class FailureKind { invalid_input, budget_refused, unsupported, contradiction };
+    enum class FailureKind { invalid_input, budget_refused, unsupported, contradiction, cancelled };
     enum class Reason {
         dimensions,
         extent,

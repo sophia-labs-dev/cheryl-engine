@@ -1,4 +1,5 @@
 #include "regional.h"
+#include "progress.h"
 #include "weather-kernel.h"
 #include "moisture-kernel.h"
 #include <algorithm>
@@ -47,6 +48,9 @@ namespace ProcGen {
                     break;
                 case WeatherReason::numeric:
                     reason = RegionalReason::numeric;
+                    break;
+                case WeatherReason::cancelled:
+                    reason = RegionalReason::cancelled;
                     break;
                 default:
                     break;
@@ -248,8 +252,14 @@ namespace ProcGen {
     }
     RegionalResult<RegionalAdvance>
     advance_regional(const RegionalState& old, Index ticks, RegionalBudgets budgets, WeatherWorkspace& scratch) {
+        return advance_regional(old, ticks, budgets, scratch, {});
+    }
+    RegionalResult<RegionalAdvance>
+    advance_regional(const RegionalState& old, Index ticks, RegionalBudgets budgets, WeatherWorkspace& scratch, std::stop_token stop) {
         Work work(std::min(budgets.work, regional_hard_limits.work));
         try {
+            if (stop.stop_requested())
+                fail(FailureKind::cancelled, RegionalReason::cancelled);
             charge(work, 64);
             if (!ticks)
                 fail(FailureKind::invalid_input, RegionalReason::ticks);
@@ -261,6 +271,7 @@ namespace ProcGen {
             admit(r.cells, r.advance_fields, r.advance_storage_bytes, minimum, budgets);
             if (!scratch.accepts(old.weather().baseline().descriptor().domain))
                 fail(FailureKind::invalid_input, RegionalReason::shape);
+            Progress::info("Regional weather: advancing {} tick(s) from {}", ticks, old.weather().tick());
             charge(work, add(mul(6, r.cells), r.faces));
             std::optional<WeatherState> weather;
             std::vector<SoilCell> soil(old.soil().begin(), old.soil().end());
@@ -278,6 +289,8 @@ namespace ProcGen {
             charge(work, r.cells);
             report.water.initial_m3 = total(old.weather(), soil) * volume;
             for (Index tick = 0; tick < ticks; ++tick) {
+                if (stop.stop_requested())
+                    fail(FailureKind::cancelled, RegionalReason::cancelled);
                 charge(work);
                 const MoistureBudgets child{
                     budgets.cells, std::min(budgets.storage_bytes, weather_hard_limits.storage_bytes),
@@ -285,7 +298,7 @@ namespace ProcGen {
                     std::min(budgets.substeps_per_tick, regional_hard_limits.substeps_per_tick)
                 };
                 const auto& input = weather ? *weather : old.weather();
-                auto advanced = advance_weather(input, input.baseline(), 1, child, scratch);
+                auto advanced = advance_weather(input, input.baseline(), 1, child, scratch, stop);
                 if (!advanced) {
                     charge(work, advanced.error().work);
                     weather_fail(advanced.error());
@@ -320,7 +333,10 @@ namespace ProcGen {
                 if (!applied)
                     weather_fail(applied.error());
                 weather.emplace(std::move(advanced->state));
+                Progress::info("Regional weather: completed tick {}/{}", tick + 1, ticks);
             }
+            if (stop.stop_requested())
+                fail(FailureKind::cancelled, RegionalReason::cancelled);
             charge(work, r.cells);
             auto& l = report.water;
             l.final_m3 = total(*weather, soil) * volume;
