@@ -1,0 +1,39 @@
+#pragma once
+
+#include <filesystem>
+#include <stdexcept>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#define CHERYL_GAME_UNDEF_NOMINMAX
+#endif
+#include <windows.h>
+#ifdef CHERYL_GAME_UNDEF_NOMINMAX
+#undef NOMINMAX
+#undef CHERYL_GAME_UNDEF_NOMINMAX
+#endif
+#include <string>
+#endif
+
+namespace CherylGame {
+inline std::filesystem::path assets_directory() {
+#ifdef _WIN32
+    std::wstring filename(256, L'\0');
+    for (;;) {
+        const auto length = GetModuleFileNameW(nullptr, filename.data(), static_cast<DWORD>(filename.size()));
+        if (length == 0)
+            throw std::runtime_error("Cannot locate the game executable");
+        if (length < filename.size()) {
+            filename.resize(length);
+            return std::filesystem::path(filename).parent_path() / "@game_asset_directory@";
+        }
+        filename.resize(filename.size() * 2);
+    }
+#elif defined(__linux__)
+    return std::filesystem::read_symlink("/proc/self/exe").parent_path() / "@game_asset_directory@";
+#else
+#error Cheryl game asset lookup supports Linux and Windows
+#endif
+}
+}

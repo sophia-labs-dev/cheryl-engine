@@ -1,4 +1,5 @@
 #include "first-game.h"
+#include "cheryl-game-assets.h"
 
 #include <cheryl/modules/startup.h>
 #include <CLI/CLI.hpp>
@@ -11,7 +12,7 @@
 int main(int argc, char** argv) {
     try {
         // [startup]
-        std::string asset_root = CHERYL_FIRST_GAME_ASSETS;
+        std::string asset_root = CherylGame::assets_directory().string();
         auto startup = CE::Application::make_startup(
             "Cheryl first game", {.width = 640, .height = 360, .title = "First game: arrows move, Space changes cell, Escape quits"}
         );

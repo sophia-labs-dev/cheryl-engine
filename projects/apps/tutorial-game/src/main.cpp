@@ -1,4 +1,5 @@
 #include "game.h"
+#include "cheryl-game-assets.h"
 
 #include <cheryl/application/startup.h>
 
@@ -16,7 +17,7 @@ int main(int argc, char** argv) {
         auto result = startup.initialize(argc, argv);
         if (!result.should_start())
             return result.exit_code;
-        Tutorial::Game game(*result.context, std::filesystem::path(CHERYL_TUTORIAL_GAME_ASSETS));
+        Tutorial::Game game(*result.context, CherylGame::assets_directory());
         auto runtime = result.make_runtime(game);
         runtime.run();
         return result.exit_code;

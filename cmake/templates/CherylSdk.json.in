@@ -2,6 +2,7 @@
   "version": "@VERSION_PROJECT_CHERYL@",
   "component_versions": {@sdk_component_versions@},
   "linkage": "@sdk_linkage@",
+  "dependency_policy": "lean",
   "engine_library": "@sdk_engine_library@",
   "engine_import_library": "@sdk_engine_import_library@",
   "system": "@CMAKE_SYSTEM_NAME@",

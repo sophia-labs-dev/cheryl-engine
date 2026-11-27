@@ -21,6 +21,7 @@ include(cmake/CherylTargets.cmake)
 include(cmake/CherylOutputs.cmake)
 include(cmake/CherylLinkage.cmake)
 include(cmake/CherylPublicHeaders.cmake)
+include(cmake/CherylGame.cmake)
 
 set(CHERYL_REPOSITORY_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 set(CHERYL_BUILD_ROOT "${CMAKE_CURRENT_BINARY_DIR}")

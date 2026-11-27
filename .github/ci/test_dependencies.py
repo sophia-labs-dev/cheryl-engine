@@ -756,6 +756,13 @@ class PreparedTests(unittest.TestCase):
 
 
 class PreparedCmakeTests(unittest.TestCase):
+    @staticmethod
+    def stage_sdk_helpers(repository, package):
+        for name in ("CherylSdkDependencies.cmake", "CherylNativePackages.cmake", "CherylGame.cmake",
+                     "CherylGameAssets.h.in", "CherylGameInstall.cmake.in", "CherylRuntimeDependencies.cmake",
+                     "CherylNativeNotices.py"):
+            shutil.copy2(repository / "cmake" / name, package / name)
+
     def test_harfbuzz_imports(self):
         helper = Path(__file__).resolve().parents[2] / "tools/dependencies/prepared.cmake"
         for debug in (False, True):
@@ -856,7 +863,7 @@ endif()
             (prefix / "include").mkdir(parents=True)
             (prefix / "lib/pkgconfig").mkdir(parents=True)
             (prefix / runtime_directory).mkdir(exist_ok=True)
-            (prefix / "include/hwloc.h").write_bytes(b"fixture")
+            (prefix / "include/hwloc.h").write_text("#define HWLOC_API_VERSION 0x00020b00\n", encoding="utf-8")
             (prefix / "lib/libhwloc.a").write_bytes(b"wrong static fixture")
             (prefix / "lib" / library).write_bytes(b"shared link fixture")
             (prefix / runtime_directory / runtime).write_bytes(b"shared runtime fixture")
@@ -902,7 +909,9 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/hwloc-link.txt" CONTENT "$<TARGET_LI
             root = Path(temporary)
             (root / "source.cpp").write_text("int fixture() { return 0; }\n", encoding="utf-8")
             (root / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.28)
-project(sdk_export LANGUAGES CXX)
+project(sdk_export LANGUAGES NONE)
+set(CMAKE_CXX_COMPILE_OBJECT "unused")
+set(CMAKE_CXX_CREATE_SHARED_LIBRARY "unused")
 set(CHERYL_REPOSITORY_ROOT "{repository.as_posix()}")
 set(CHERYL_BUILD_ROOT "${{CMAKE_BINARY_DIR}}")
 set(CHERYL_BUILD_SHARED_LIBS ON)
@@ -915,6 +924,7 @@ set(CHERYL_LOG_PROFILE release)
 set(CHERYL_LOG_COMPILED_MASK "")
 add_library(engine SHARED source.cpp)
 add_library(public_native SHARED source.cpp)
+set_target_properties(engine public_native PROPERTIES LINKER_LANGUAGE CXX)
 add_library(cheryl INTERFACE)
 target_link_libraries(cheryl INTERFACE engine)
 add_library(logging INTERFACE)
@@ -928,7 +938,7 @@ if(WIN32)
         IMPORTED_LOCATION "${{CMAKE_SOURCE_DIR}}/harfbuzz.dll"
         IMPORTED_IMPLIB "${{CMAKE_SOURCE_DIR}}/harfbuzz.lib")
 else()
-    set_property(TARGET harfbuzz::harfbuzz PROPERTY IMPORTED_LOCATION "${{CMAKE_SOURCE_DIR}}/libharfbuzz.so")
+    set_target_properties(harfbuzz::harfbuzz PROPERTIES IMPORTED_LOCATION "${{CMAKE_SOURCE_DIR}}/libharfbuzz.so" IMPORTED_SONAME "libharfbuzz.so.0")
 endif()
 set_property(GLOBAL PROPERTY CHERYL_SHARED_DEPENDENCIES "harfbuzz::harfbuzz|engine;public_native|engine")
 target_link_libraries(engine PUBLIC public_native PRIVATE harfbuzz::harfbuzz)
@@ -951,6 +961,7 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/build-links.txt"
             package.mkdir(parents=True)
             for name in ("CherylConfig.cmake", "CherylConfigVersion.cmake", "CherylNativeTargets.cmake"):
                 shutil.copy2(build / name, package / name)
+            self.stage_sdk_helpers(repository, package)
             for export in (build / "CMakeFiles/Export").rglob("CherylTargets*.cmake"):
                 shutil.copy2(export, package / export.name)
                 for name in re.findall(r'(?m)^\s+IMPORTED_(?:LOCATION|IMPLIB)[A-Z_]* "\$\{_IMPORT_PREFIX\}/([^"]+)"',
@@ -963,19 +974,34 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/build-links.txt"
             consumer = root / "consumer"
             consumer.mkdir()
             (consumer / "source.cpp").write_text("int main() { return 0; }\n", encoding="utf-8")
+            modules = root / "modules"
+            modules.mkdir()
+            (modules / "FindThreads.cmake").write_text(
+                'set(Threads_FOUND TRUE)\nadd_library(Threads::Threads INTERFACE IMPORTED)\n', encoding="utf-8")
+            native = root / "native/lib/cmake/harfbuzz"
+            native.mkdir(parents=True)
+            (native / "harfbuzzConfig.cmake").write_text(
+                'add_library(harfbuzz::harfbuzz SHARED IMPORTED)\n'
+                f'set_target_properties(harfbuzz::harfbuzz PROPERTIES IMPORTED_LOCATION "{root.as_posix()}/native/lib/libharfbuzz.so.0" '
+                'IMPORTED_SONAME "libharfbuzz.so.0")\n', encoding="utf-8")
             (consumer / "CMakeLists.txt").write_text('''cmake_minimum_required(VERSION 3.28)
-project(sdk_consumer LANGUAGES CXX)
+project(sdk_consumer LANGUAGES NONE)
+set(CMAKE_CXX_COMPILE_OBJECT "unused")
+set(CMAKE_CXX_LINK_EXECUTABLE "unused")
 find_package(Cheryl CONFIG REQUIRED)
 add_executable(consumer source.cpp)
+set_target_properties(consumer PROPERTIES LINKER_LANGUAGE CXX)
 target_link_libraries(consumer PRIVATE Cheryl::Engine)
-if(TARGET harfbuzz::harfbuzz OR TARGET Freetype::Freetype OR TARGET ICU::uc)
-    message(FATAL_ERROR "Shared Cheryl discovered a private native package")
+if(NOT TARGET harfbuzz::harfbuzz OR NOT TARGET Cheryl::External_HarfBuzz)
+    message(FATAL_ERROR "Shared Cheryl did not discover its external native prerequisite")
+endif()
+if(NOT Cheryl_RUNTIME_DIRECTORIES MATCHES "/native/lib")
+    message(FATAL_ERROR "Private native runtime directory is missing")
 endif()
 ''', encoding="utf-8")
             result = subprocess.run(["cmake", "-S", str(consumer), "-B", str(root / "consumer-build"), "-G", "Ninja",
-                                     f"-DCMAKE_PREFIX_PATH={prefix}", "-DCMAKE_DISABLE_FIND_PACKAGE_harfbuzz=TRUE",
-                                     "-DCMAKE_DISABLE_FIND_PACKAGE_Freetype=TRUE", "-DCMAKE_DISABLE_FIND_PACKAGE_ICU=TRUE",
-                                     "-DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE"], capture_output=True, text=True)
+                                     f"-DCMAKE_PREFIX_PATH={prefix};{root / 'native'}", f"-DCMAKE_MODULE_PATH={modules}"],
+                                    capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux native link inputs")
@@ -989,7 +1015,9 @@ endif()
                 (native / name).write_bytes(b"native link fixture")
             (root / "source.cpp").write_text("int fixture() { return 0; }\n", encoding="utf-8")
             (root / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.28)
-project(sdk_static_export LANGUAGES CXX)
+project(sdk_static_export LANGUAGES NONE)
+set(CMAKE_CXX_COMPILE_OBJECT "unused")
+set(CMAKE_CXX_CREATE_STATIC_LIBRARY "unused")
 include("{(repository / 'cmake/CherylLibraries.cmake').as_posix()}")
 set(CHERYL_REPOSITORY_ROOT "{repository.as_posix()}")
 set(CHERYL_BUILD_ROOT "${{CMAKE_BINARY_DIR}}")
@@ -1004,6 +1032,7 @@ set(CHERYL_LOG_PROFILE release)
 set(CHERYL_LOG_COMPILED_MASK "")
 set(CHERYL_HWLOC_TARGET supplied_hwloc)
 add_library(engine STATIC source.cpp)
+set_target_properties(engine PROPERTIES LINKER_LANGUAGE CXX)
 add_library(cheryl INTERFACE)
 target_link_libraries(cheryl INTERFACE engine)
 foreach(target IN ITEMS logging signals ctti glm cheryl_icu backward)
@@ -1018,13 +1047,22 @@ target_link_libraries(backward INTERFACE "{native.as_posix()}/libdw.so"
     "$<$<BOOL:{native.as_posix()}/libpthread.a>:{native.as_posix()}/libpthread.a>")
 add_library(Cheryl::ICU ALIAS cheryl_icu)
 add_library(ICU::uc SHARED IMPORTED)
-set_property(TARGET ICU::uc PROPERTY IMPORTED_LOCATION "{native.as_posix()}/libicuuc.so")
+set_target_properties(ICU::uc PROPERTIES IMPORTED_LOCATION "{native.as_posix()}/libicuuc.so" IMPORTED_SONAME "libicuuc.so.78")
 target_link_libraries(cheryl_icu INTERFACE ICU::uc)
 add_library(supplied_hwloc INTERFACE IMPORTED)
 set_property(TARGET supplied_hwloc PROPERTY INTERFACE_LINK_LIBRARIES "{native.as_posix()}/libhwloc.so")
 target_link_libraries(engine PRIVATE Backward::Interface Cheryl::ICU supplied_hwloc)
 cheryl_shared_dependency(ICU::uc OWNER engine)
 cheryl_shared_dependency(supplied_hwloc OWNER engine)
+# Inspect only mock ELF metadata; the files are fixture text, not binaries.
+set(CMAKE_READELF mock-readelf)
+function(execute_process)
+    cmake_parse_arguments(probe "" "OUTPUT_VARIABLE;RESULT_VARIABLE;ERROR_VARIABLE" "COMMAND" ${{ARGN}})
+    list(GET probe_COMMAND -1 library)
+    get_filename_component(name "${{library}}" NAME)
+    set(${{probe_OUTPUT_VARIABLE}} "(SONAME) Library soname: [${{name}}.1]" PARENT_SCOPE)
+    set(${{probe_RESULT_VARIABLE}} 0 PARENT_SCOPE)
+endfunction()
 include("{(repository / 'cmake/CherylSdk.cmake').as_posix()}")
 ''', encoding="utf-8")
             build = root / "build"
@@ -1040,7 +1078,7 @@ include("{(repository / 'cmake/CherylSdk.cmake').as_posix()}")
             records = json.loads((build / "cheryl-sdk.json").read_text(encoding="utf-8"))["shared_runtime_dependencies"]
             self.assertEqual({entry["artifact"] for entry in records}, {"libdw.so", "libelf.so", "libhwloc.so", "libicuuc.so"})
             for entry in records:
-                self.assertEqual(entry["deployment"], "sdk")
+                self.assertEqual(entry["deployment"], "external")
                 self.assertIn(entry["sdk_target"], exports)
 
     def test_sdk_native_headers(self):
@@ -1081,17 +1119,46 @@ cheryl_sdk_native_headers(TGUI::TGUI TGUI TGUI.hpp Config.hpp)
             self.assertFalse((installed / "Unrelated").exists())
 
     def test_sdk_packaged_closure(self):
-        template = Path(__file__).resolve().parents[2] / "cmake/templates/CherylConfig.cmake.in"
+        repository = Path(__file__).resolve().parents[2]
+        template = repository / "cmake/templates/CherylConfig.cmake.in"
         for linkage, hwloc in (("static", True), ("static", False), ("shared", True)):
             with self.subTest(linkage=linkage, hwloc=hwloc), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 modules = root / "modules"
                 modules.mkdir()
-                (modules / "FindThreads.cmake").write_text('set(Threads_FOUND TRUE)\n', encoding="utf-8")
-                native_targets = ["Freetype", "HarfBuzz", "ICU"] + (["Hwloc"] if hwloc else [])
-                native_config = "".join(f"add_library(Cheryl::Native_{name} SHARED IMPORTED)\n"
-                                        for name in native_targets)
-                native_config = native_config.replace("\n", "\\n")
+                package = root / "sdk/lib/cmake/Cheryl"
+                package.mkdir(parents=True)
+                self.stage_sdk_helpers(repository, package)
+                (modules / "FindThreads.cmake").write_text(
+                    'set(Threads_FOUND TRUE)\nset(PACKAGE_PREFIX_DIR /wrong-threads-prefix)\n', encoding="utf-8")
+                (modules / "FindFreetype.cmake").write_text(
+                    'set(Freetype_FOUND TRUE)\nadd_library(Freetype::Freetype SHARED IMPORTED)\n'
+                    f'set_target_properties(Freetype::Freetype PROPERTIES IMPORTED_LOCATION "{root.as_posix()}/external/lib/libfreetype.so.6" '
+                    'IMPORTED_SONAME "libfreetype.so.6")\n', encoding="utf-8")
+                (modules / "FindICU.cmake").write_text(
+                    'set(ICU_FOUND TRUE)\nset(ICU_VERSION 78.1)\n'
+                    'foreach(component IN ITEMS uc i18n data)\nadd_library(ICU::${component} SHARED IMPORTED)\n'
+                    f'set_target_properties(ICU::${{component}} PROPERTIES IMPORTED_LOCATION "{root.as_posix()}/external/lib/libicu${{component}}.so.78" '
+                    'IMPORTED_SONAME "libicu${component}.so.78")\nendforeach()\n', encoding="utf-8")
+                external = root / "external/lib/cmake"
+                for name, target, library in (("harfbuzz", "harfbuzz::harfbuzz", "libharfbuzz.so.0"),
+                                              ("hwloc", "hwloc::hwloc", "libhwloc.so.15")):
+                    directory = external / name
+                    directory.mkdir(parents=True)
+                    (directory / f"{name}Config.cmake").write_text(
+                        f'add_library({target} SHARED IMPORTED)\nset_target_properties({target} PROPERTIES '
+                        f'IMPORTED_LOCATION "{root.as_posix()}/external/lib/{library}" IMPORTED_SONAME "{library}")\n'
+                        'set(PACKAGE_PREFIX_DIR /wrong-native-prefix)\n', encoding="utf-8")
+                    (directory / f"{name}ConfigVersion.cmake").write_text(
+                        'set(PACKAGE_VERSION 2.12.0)\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n', encoding="utf-8")
+                native_targets = ["Freetype", "HarfBuzz", "ICU_uc", "ICU_i18n", "ICU_data"] + (["Hwloc"] if hwloc else [])
+                native_config = 'include("${CMAKE_CURRENT_LIST_DIR}/CherylSdkDependencies.cmake")\n'
+                native_config += "".join(
+                    f'cheryl_sdk_find_external({name} "")\n'
+                    f'cheryl_sdk_runtime_directories(Cheryl::External_{name} directories)\n'
+                    'list(APPEND Cheryl_RUNTIME_DIRECTORIES ${directories})\n' for name in native_targets)
+                (package / "CherylNativeTargets.cmake").write_text(native_config, encoding="utf-8")
+                (package / "CherylTargets.cmake").write_text("", encoding="utf-8")
                 (root / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.28)
 project(sdk_fixture LANGUAGES NONE)
 list(PREPEND CMAKE_MODULE_PATH "${{CMAKE_SOURCE_DIR}}/modules")
@@ -1102,30 +1169,32 @@ set(sdk_runtime_present ON)
 set(sdk_json OFF)
 set(sdk_opengl OFF)
 set(sdk_native_glfw OFF)
-set(ICU_VERSION 78.1)
 set(CMAKE_INSTALL_BINDIR bin)
 set(CMAKE_INSTALL_LIBDIR lib)
+set(CMAKE_INSTALL_DATADIR share)
 configure_package_config_file("{template.as_posix()}" "${{CMAKE_SOURCE_DIR}}/sdk/lib/cmake/Cheryl/CherylConfig.cmake"
     INSTALL_DESTINATION lib/cmake/Cheryl)
-file(WRITE "${{CMAKE_SOURCE_DIR}}/sdk/lib/cmake/Cheryl/CherylTargets.cmake" "")
-file(WRITE "${{CMAKE_SOURCE_DIR}}/sdk/lib/cmake/Cheryl/CherylNativeTargets.cmake" "{native_config}")
 find_package(Cheryl REQUIRED CONFIG PATHS "${{CMAKE_SOURCE_DIR}}/sdk" NO_DEFAULT_PATH)
-if(NOT TARGET Cheryl::Native_Freetype OR NOT TARGET Cheryl::Native_HarfBuzz OR NOT TARGET Cheryl::Native_ICU)
-    message(FATAL_ERROR "The packaged native runtime targets are missing")
-endif()
-if({'ON' if hwloc else 'OFF'} AND NOT TARGET Cheryl::Native_Hwloc)
-    message(FATAL_ERROR "Selected packaged hwloc was not loaded")
-elseif(NOT {'ON' if hwloc else 'OFF'} AND TARGET Cheryl::Native_Hwloc)
+foreach(dependency IN ITEMS Freetype HarfBuzz ICU_uc ICU_i18n ICU_data)
+    if(NOT TARGET Cheryl::External_${{dependency}})
+        message(FATAL_ERROR "The external prerequisite target is missing: ${{dependency}}")
+    endif()
+endforeach()
+if({'ON' if hwloc else 'OFF'} AND NOT TARGET Cheryl::External_Hwloc)
+    message(FATAL_ERROR "Selected external hwloc was not loaded")
+elseif(NOT {'ON' if hwloc else 'OFF'} AND TARGET Cheryl::External_Hwloc)
     message(FATAL_ERROR "An omitted hwloc provider was discovered")
 endif()
-if(TARGET Freetype::Freetype OR TARGET ICU::uc OR TARGET harfbuzz::harfbuzz OR TARGET PkgConfig::CHERYL_HWLOC)
-    message(FATAL_ERROR "The SDK discovered a private host dependency")
+if(NOT "${{CMAKE_SOURCE_DIR}}/external/lib" IN_LIST Cheryl_RUNTIME_DIRECTORIES)
+    message(FATAL_ERROR "The external native runtime directories are missing")
+endif()
+get_property(notices GLOBAL PROPERTY CHERYL_GAME_LICENSE_DIRECTORY)
+if(NOT notices STREQUAL "${{CMAKE_SOURCE_DIR}}/sdk/share/licenses")
+    message(FATAL_ERROR "A dependency changed the SDK prefix: ${{notices}}")
 endif()
 ''', encoding="utf-8")
                 result = subprocess.run(["cmake", "-S", str(root), "-B", str(root / "build"), "-G", "Ninja",
-                                         "-DCMAKE_DISABLE_FIND_PACKAGE_Freetype=TRUE", "-DCMAKE_DISABLE_FIND_PACKAGE_ICU=TRUE",
-                                         "-DCMAKE_DISABLE_FIND_PACKAGE_harfbuzz=TRUE", "-DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE"],
-                                        capture_output=True, text=True)
+                                         f"-DCMAKE_PREFIX_PATH={root / 'external'}"], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def check_generated_locations(self, root, prefix, *, debug, runtime, library):

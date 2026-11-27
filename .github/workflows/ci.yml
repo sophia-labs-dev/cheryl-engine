@@ -85,8 +85,11 @@ jobs:
           python .github/ci/test_compiler_cache.py
           python .github/ci/test_dependencies.py
           python .github/ci/test_components.py
+          python .github/ci/test_sdk_dependencies.py
+          python .github/ci/test_game_packaging.py
           python .github/ci/test_native_notices.py
           python .github/ci/test_verify_sdk.py
+          python .github/ci/test_verify_game.py
           python .github/ci/test_vcpkg_cache.py
           python .github/ci/test_vcpkg_publication.py
           python .github/ci/test_github_api.py
@@ -275,8 +278,11 @@ jobs:
           python .github/ci/test_compiler_cache.py
           python .github/ci/test_dependencies.py
           python .github/ci/test_components.py
+          python .github/ci/test_sdk_dependencies.py
+          python .github/ci/test_game_packaging.py
           python .github/ci/test_native_notices.py
           python .github/ci/test_verify_sdk.py
+          python .github/ci/test_verify_game.py
           python .github/ci/test_vcpkg_cache.py
           python .github/ci/test_vcpkg_publication.py
           python .github/ci/test_github_api.py

@@ -53,7 +53,16 @@ def runtime_key(name, system):
 
 def runtime_files(stage, system):
     directory, pattern = ("bin", "*.dll") if system == "Windows" else ("lib", "*.so*")
-    return {runtime_key(path.name, system): path for path in sorted((stage / directory).glob(pattern)) if path.is_file()}
+    paths = (stage / directory).glob("*" if system == "Windows" else pattern)
+    return {runtime_key(path.name, system): path for path in sorted(paths)
+            if path.is_file() and (system != "Windows" or path.suffix.lower() == ".dll")}
+
+
+def external_runtimes(metadata):
+    """Native prerequisites are declared separately from SDK-owned runtimes."""
+    return {runtime_key(entry.get("runtime_name") or entry.get("artifact"), metadata["system"])
+            for entry in metadata.get("shared_runtime_dependencies", [])
+            if entry.get("deployment") == "external" and (entry.get("runtime_name") or entry.get("artifact"))}
 
 
 def check_runtime_name(name):
@@ -164,11 +173,24 @@ def check_contents(stage, metadata=None):
                 raise ValueError(f"Shared SDK exports a private dependency: {config.name}")
     if (stage / "dependencies").exists():
         raise ValueError("SDK must not contain an undeclared private dependency prefix")
+    binaries = runtime_files(stage, metadata["system"])
     for dependency in metadata.get("shared_runtime_dependencies", []):
         name = dependency.get("runtime_name") or dependency.get("artifact")
-        if name and dependency.get("deployment") != "sdk" and not system_runtime(name, metadata["system"]):
+        deployment = dependency.get("deployment")
+        if deployment not in {"sdk", "external", "system"}:
+            raise ValueError(f"SDK has an unknown shared runtime deployment: {deployment}")
+        if deployment == "external":
+            if not name:
+                raise ValueError("SDK native prerequisites need runtime filenames")
+            for field in ("runtime_name", "runtime_version", "artifact"):
+                value = dependency.get(field)
+                if value:
+                    check_runtime_name(value)
+                    if runtime_key(value, metadata["system"]) in binaries:
+                        raise ValueError(f"SDK bundles a declared external native prerequisite: {value}")
+        elif name and deployment == "system" and not system_runtime(name, metadata["system"]):
             raise ValueError(f"SDK leaves a non-system shared runtime external: {name}")
-        if dependency.get("deployment") == "sdk":
+        if deployment == "sdk":
             directory = "bin" if metadata["system"] == "Windows" else "lib"
             name = dependency.get("artifact")
             if not isinstance(name, str) or PurePosixPath(name).name != name or not name:
@@ -257,6 +279,10 @@ def shared_runtime_evidence(build, metadata):
     evidence = []
     for entry in metadata["shared_runtime_dependencies"]:
         declaration = declarations[entry["dependency"], entry["consumer"]]
+        imported = declaration.get("imported", not declaration["owned"])
+        deployment = "system" if declaration["system"] else "external" if imported else "sdk"
+        if entry.get("deployment") != deployment:
+            raise ValueError(f"SDK shared runtime deployment differs from its producer: {entry['dependency']}")
         item = dict(entry)
         library = Path(declaration["library"]) if declaration["library"] else None
         if library:
@@ -298,51 +324,15 @@ def runtime_imports(library, system):
     return re.findall(r"\(NEEDED\).*?\[([^]]+)\]", output)
 
 
-def shared_runtime_closure(stage, metadata):
-    """Record bundled native runtimes reached through the installed binaries."""
-    system = metadata["system"]
-    records = metadata.setdefault("shared_runtime_dependencies", [])
-    declared = {runtime_key(entry.get("runtime_name", entry.get("artifact", "")), system) for entry in records}
-    binaries = runtime_files(stage, system)
-    pending = []
-    for entry in records:
-        if entry.get("deployment") != "sdk":
-            continue
-        name = entry.get("runtime_name", entry["artifact"])
-        library = binaries.get(runtime_key(name, system))
-        if not library:
-            raise ValueError(f"SDK is missing a declared shared runtime: {name}")
-        pending.append((entry["dependency"], library))
-    pending.extend(("component::" + library.name, library) for library in binaries.values() if cheryl_runtime(library.name))
-    inspected = set()
-    for parent, library in pending:
-        if library.resolve() in inspected:
-            continue
-        inspected.add(library.resolve())
-        for dependency in runtime_imports(library, system):
-            check_runtime_name(dependency)
-            if system_runtime(dependency, system):
-                continue
-            key = runtime_key(dependency, system)
-            child = binaries.get(key)
-            if not child:
-                raise ValueError(f"SDK is missing a required shared runtime: {library.name}: {dependency}")
-            pending.append(("runtime::" + dependency, child))
-            if key in declared or cheryl_runtime(dependency):
-                continue
-            item = {"dependency": "runtime::" + dependency, "consumer": parent,
-                    "consumer_artifact": library.name, "artifact": child.name, "runtime_name": child.name,
-                    "runtime_version": child.resolve().name, "deployment": "sdk", "evidence": "runtime import closure"}
-            records.append(item)
-            declared.add(key)
-
-
 def check_runtime_imports(stage, metadata):
     system = metadata["system"]
     binaries = runtime_files(stage, system)
     declared = {runtime_key(entry.get("runtime_name", entry.get("artifact", "")), system)
                 for entry in metadata.get("shared_runtime_dependencies", []) if entry.get("deployment") == "sdk"}
     recorded_files = {binaries[name].resolve() for name in declared if name in binaries}
+    external = external_runtimes(metadata)
+    if overlap := external.intersection(binaries):
+        raise ValueError(f"SDK bundles a declared external native prerequisite: {sorted(overlap)[0]}")
     evidence = []
     for library in binaries.values():
         if library.is_symlink():
@@ -359,6 +349,8 @@ def check_runtime_imports(stage, metadata):
             if system_runtime(name, system):
                 continue
             key = runtime_key(name, system)
+            if key in external:
+                continue
             if key not in binaries:
                 raise ValueError(f"SDK is missing a required shared runtime: {library.name}: {name}")
             if not cheryl_runtime(name) and key not in declared:
@@ -411,7 +403,6 @@ def bundle(source, build, output):
     with tempfile.TemporaryDirectory(dir=output) as temporary:
         stage = Path(temporary) / name
         subprocess.run(["cmake", "--install", str(build), "--prefix", str(stage), "--component", "CherylSDK"], check=True)
-        shared_runtime_closure(stage, metadata)
         if metadata["system"] == "Windows":
             manifest = json.loads((source / ".github/ci/vcpkg.json").read_text(encoding="utf-8"))
             metadata["vcpkg_baseline"] = manifest["builtin-baseline"]
