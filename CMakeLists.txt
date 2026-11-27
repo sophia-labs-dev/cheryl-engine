@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.28)
 set(CMAKE_CXX_STANDARD 23)
+if(NOT DEFINED CMAKE_CXX_SCAN_FOR_MODULES)
+    set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+endif()
 include(cmake/CherylVersions.cmake)
 project(cheryl
         VERSION ${VERSION_PROJECT_CHERYL}
