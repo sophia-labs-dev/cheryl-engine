@@ -19,6 +19,14 @@ namespace CE::Input {
         Accumulator(std::shared_ptr<const Actions::Snapshot> baseline, ObservationClock::time_point start)
         : previous_(std::move(baseline)), consumed_at_(start) {}
 
+        // Owner-controlled cancellation boundary; the neutral baseline must not
+        // be newer than the supplied consumption time.
+        void reset(std::shared_ptr<const Actions::Snapshot> baseline, ObservationClock::time_point at) {
+            Tick checked(baseline, {}, at, at);
+            previous_ = checked.latest_poll();
+            consumed_at_ = at;
+        }
+
         [[nodiscard]] Tick consume(ObservationClock::time_point until, std::vector<std::shared_ptr<const Actions::Snapshot>> polls) {
             Tick input(previous_, std::move(polls), consumed_at_, until);
             previous_ = input.latest_poll();

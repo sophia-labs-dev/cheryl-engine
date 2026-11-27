@@ -140,7 +140,7 @@ namespace CE::Runtime {
         CE_API void run_sequential();
         CE_API void run_concurrent();
         CE_API void finish_unstarted_session();
-        CE_API void pump_shutdown_requests(std::exception_ptr& failure);
+        CE_API void pump_shutdown_requests(std::exception_ptr& failure, bool bounded_dispatch = false);
         CE_API void finish_worker_shutdown(std::exception_ptr& failure);
         CE_API void preserve_failure(std::exception_ptr& first, const char* phase, std::exception_ptr next);
         CE_API void report_session(bool failed) const noexcept;

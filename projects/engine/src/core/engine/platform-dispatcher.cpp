@@ -2,6 +2,8 @@
 #include <internals/exceptions.h>
 #include <internals/compile-time-logging.hpp>
 #include <algorithm>
+#include <limits>
+#include <vector>
 
 namespace CE::Runtime {
     PlatformDispatcher::~PlatformDispatcher() {
@@ -63,13 +65,25 @@ namespace CE::Runtime {
     }
 
     void PlatformDispatcher::drain(Context& engine) {
+        drain(engine, std::numeric_limits<std::size_t>::max());
+    }
+
+    void PlatformDispatcher::drain(Context& engine, const std::size_t maximum_tasks) {
         std::vector<Task> batch;
         {
             std::lock_guard lock(state_->mutex);
             require_owner(*state_);
-            if (!state_->accepting || state_->draining)
+            if (!state_->accepting || state_->draining || maximum_tasks == 0)
                 return;
-            batch.swap(state_->pending);
+            const auto count = std::min(maximum_tasks, state_->pending.size());
+            // Reserve before moving requests so allocation failure leaves all
+            // pending callbacks/futures intact. Front removal stays constant
+            // time when presentation yields after each queued callback.
+            batch.reserve(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                batch.push_back(std::move(state_->pending.front()));
+                state_->pending.pop_front();
+            }
             state_->draining = true;
             state_->diagnostics.running = batch.size();
         }
@@ -114,7 +128,7 @@ namespace CE::Runtime {
     }
 
     void PlatformDispatcher::invalidate() {
-        std::vector<Task> cancelled;
+        std::deque<Task> cancelled;
         std::function<void()> wake;
         {
             std::lock_guard lock(state_->mutex);

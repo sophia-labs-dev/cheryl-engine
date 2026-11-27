@@ -26,6 +26,8 @@ namespace CE::Game {
         double dropped_seconds = 0.0; ///< Lag discarded by policy, reported once at the recovery batch's final update.
         ::CE::Platform::Dimensions<int> logical_size{0, 0}; ///< Copied logical window size; manually authored ticks default to zero.
         std::stop_source runtime_stop{std::nostopstate}; ///< Shared runtime stop state, or unavailable for a manually authored tick.
+        std::uint64_t input_reset_epoch =
+            0; ///< Nonzero only on presentation input cancellation/overflow; cancel gameplay gestures without interpreting a release as an action.
 
         CE_API void request_stop() const;
         [[nodiscard]] double observed_seconds() const { return input.elapsed().count(); }

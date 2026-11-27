@@ -35,6 +35,9 @@ namespace CE::Runtime {
         std::uint64_t input_records = 0;        ///< Ordered input records observed across published polls.
         std::uint64_t focus_changes = 0;        ///< Observed focus-ownership epoch changes.
         std::uint64_t backpressure = 0;         ///< Observed cycles where bounded input admission prevented another poll.
+        std::uint64_t presentation_updates = 0; ///< Completed independent platform UI updates.
+        std::uint64_t input_resets = 0;         ///< Explicit gameplay cancellation boundaries in presentation-first delivery.
+        std::uint64_t input_overflows = 0;      ///< Bounded gameplay mailbox overflows; each causes an observable cancellation.
     };
 
     /** Session milestones; pending shutdown negotiation is tracked separately. */

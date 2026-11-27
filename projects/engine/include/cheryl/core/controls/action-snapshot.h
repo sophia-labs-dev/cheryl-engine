@@ -9,6 +9,9 @@
 #include <vector>
 
 namespace CE::Input {
+    namespace Detail {
+        class GameplayMailbox;
+    }
     /** Monotonic clock for poll/callback observation, independent of simulation timing. */
     using ObservationClock = std::chrono::steady_clock;
     /** Floating observation-clock seconds; not scaled simulation time. */
@@ -63,6 +66,7 @@ namespace CE::Input::Actions {
     /** The complete set of semantic actions from one poll. Copies/handles stay stable after later polls. */
     class Snapshot {
         friend class Bindings;
+        friend class ::CE::Input::Detail::GameplayMailbox;
         std::uint64_t poll_ = 0;
         std::chrono::steady_clock::time_point observed_at_ = std::chrono::steady_clock::now();
         std::unordered_map<Id, ButtonPollState> buttons_;

@@ -4,6 +4,7 @@
 
 #include <core/rendering/render-frame.h>
 #include "tick-context.h"
+#include "presentation-context.h"
 
 namespace CE::Game {
     /** Game simulation hooks driven by GameRuntime.
@@ -22,6 +23,9 @@ namespace CE::Game {
      * worker; sequential mode uses the caller for both owners. The game must not change
      * input bindings or upload GPU resources from the worker.
      * Hook failures stop the session; runtime cleanup preserves the first failure.
+     * Optional presentation hooks run on the platform owner and can overlap the
+     * simulation owner. They compose a separate overlay over the last complete
+     * world frame and must exchange only synchronized snapshots/commands with simulation.
      */
     struct CE_API AbstractGame {
         virtual ~AbstractGame() = default;
@@ -32,8 +36,40 @@ namespace CE::Game {
         virtual void deinit_platform() {}
         virtual void update(const ::CE::Game::TickContext& tick) = 0;
         virtual void prepare_render_frame(::CE::Rendering::FrameWriter& frame) const = 0;
+        virtual ::CE::Game::PresentationOptions presentation_options() const { return {}; }
+        virtual bool update_presentation(const ::CE::Game::PresentationContext&) { return true; }
+        virtual std::uint64_t prepare_presentation_frame(::CE::Rendering::FrameWriter&) const { return 0; }
+        virtual void presentation_feedback(const ::CE::Game::PresentationFeedback&) {}
     };
 }
+
+/** @fn CE::Game::PresentationOptions CE::Game::AbstractGame::presentation_options() const
+ * @brief Select optional platform-owned presentation before session initialization.
+ * @return Disabled by default. Enabled intervals and capacities must be positive.
+ * Runtime samples once; do not inspect uninitialized platform/simulation state here.
+ */
+/** @fn bool CE::Game::AbstractGame::update_presentation(const CE::Game::PresentationContext& context)
+ * @brief Update UI on the platform owner at its independent cadence, outside simulation locks.
+ * @return True forwards this input batch to bounded gameplay delivery; false cancels
+ * pending gameplay and gates held controls until release. A cancellation/overflow is
+ * reported through TickContext::input_reset_epoch on the next simulation update.
+ * With Events capture, semantic re-arming conservatively waits for every captured
+ * held physical button to release; mapper focus changes alone cannot re-arm input.
+ * Without physical Events, quarantine falls back to semantic neutral levels.
+ * In concurrent mode this may overlap simulation hooks: share only synchronized values.
+ * Failures stop the session. Sequential mode supports these hooks but cannot progress
+ * while its caller is executing a simulation hook.
+ */
+/** @fn std::uint64_t CE::Game::AbstractGame::prepare_presentation_frame(CE::Rendering::FrameWriter& frame) const
+ * @brief Prepare a separate overlay on the platform owner, including before the first world frame.
+ * @return Application scene revision carried through actual composition feedback; zero is valid.
+ * Borrow writers only during this hook. No mutable simulation state may be read concurrently.
+ */
+/** @fn void CE::Game::AbstractGame::presentation_feedback(const CE::Game::PresentationFeedback& feedback)
+ * @brief Observe a successfully rendered/presented composition on the platform owner.
+ * @param feedback Borrowed operation timestamps and the overlay revision actually drawn.
+ * This hook follows present return, never a superseded prepared frame. Failure stops the session.
+ */
 
 /**
  * @fn CE::Game::AbstractGame::~AbstractGame()
