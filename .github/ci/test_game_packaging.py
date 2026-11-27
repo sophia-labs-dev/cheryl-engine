@@ -208,15 +208,19 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/rpath.txt" "${{game_rpath}}")
         self.assert_game_files()
 
     def test_asset_staging(self):
-        self.configure(output_name="Space Game")
+        output = self.build / "runtime output/nested"
+        self.configure(output_name="Space Game", extra=f'set_target_properties(game PROPERTIES RUNTIME_OUTPUT_DIRECTORY "{output.as_posix()}")')
+        shutil.rmtree(output.parent)
         command = ["cmake", "-P", str(self.build / "cheryl-game/game/assets.cmake")]
         result = subprocess.run(command, cwd=self.root, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        staged = self.build / "game-assets/textures/actor.txt"
+        self.assertEqual(result.stderr, "")
+        staged = output / "game-assets/textures/actor.txt"
         self.assertEqual(staged.read_text(), "game asset\n")
         (self.source / "assets/textures/actor.txt").unlink()
         result = subprocess.run(command, cwd=self.root, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "")
         self.assertFalse(staged.exists())
 
     def test_asset_overlap(self):
@@ -229,6 +233,21 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/rpath.txt" "${{game_rpath}}")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("overlaps its staging destination", result.stderr)
         self.assertEqual((source / "preserved.txt").read_text(), "user generated asset\n")
+
+    def test_asset_symlink_overlap(self):
+        alias = self.root / "output alias"
+        try:
+            alias.symlink_to(self.source / "assets", target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"Directory-link fixture unavailable: {error}")
+        self.configure(extra=f'set_target_properties(game PROPERTIES RUNTIME_OUTPUT_DIRECTORY "{alias.as_posix()}")')
+        result = subprocess.run(["cmake", "-P", str(self.build / "cheryl-game/game/assets.cmake")],
+                                text=True, capture_output=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("overlaps its staging destination", result.stderr)
+        self.assertNotIn("CMake Warning", result.stderr)
+        self.assertFalse((alias / "game-assets").exists())
+        self.assertEqual((self.source / "assets/textures/actor.txt").read_text(), "game asset\n")
 
     def test_owned_notices(self):
         spec = importlib.util.spec_from_file_location("game_native_notices", ROOT / "cmake/CherylNativeNotices.py")
