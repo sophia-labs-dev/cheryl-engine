@@ -10,8 +10,8 @@
 namespace CE::Memory::Allocators {
     /** Raw byte storage with ordinary, untracked object construction.
      * Exact requests add no growth; reusable storage may be larger.
-     * All T specializations share void-block bookkeeping, so storage returns are
-     * interchangeable within this adapter family. Copies and rebinds retain any
+     * All T specializations using the same byte pool share bookkeeping, so storage
+     * returns are interchangeable within that pool. Copies and rebinds retain any
      * captured checkout facade, which may outlive the caller that supplied it.
      * @tparam T Complete non-void object type, including scalar types.
      */
@@ -31,7 +31,7 @@ namespace CE::Memory::Allocators {
         using value_type = T;                                           ///< Object type; allocation counts T slots.
         using manager_type = ::CE::Memory::Manager<2.0, 4096>;          ///< Existing byte service; lengths remain bytes.
         using MM = manager_type;                                        ///< Established manager spelling.
-        using is_always_equal = std::true_type;                         ///< Same-family instances share the byte domain.
+        using is_always_equal = std::false_type;                        ///< Explicit managers may select independent byte pools.
         using propagate_on_container_copy_assignment = std::false_type; ///< Preserve the established copy policy.
         using propagate_on_container_move_assignment = std::true_type;  ///< Transfer the allocator with storage.
         using propagate_on_container_swap = std::true_type;             ///< Swap allocators with storage.
@@ -84,6 +84,14 @@ namespace CE::Memory::Allocators {
             std::construct_at(pointer, std::forward<Args>(args)...);
         }
         template <class U> void destroy(U* pointer) { std::destroy_at(pointer); }
-        template <class U> bool operator==(const DefaultAllocator<U>&) const noexcept { return true; }
+        template <class U> bool operator==(const DefaultAllocator<U>& other) const noexcept {
+            // A lazy allocator selects the default pool without constructing its
+            // manager. Equality must not allocate or initialize that service.
+            if (!manager_)
+                return !other.manager_ || other.manager_->uses_default_pool();
+            if (!other.manager_)
+                return manager_->uses_default_pool();
+            return manager_->diagnostic_id() == other.manager_->diagnostic_id();
+        }
     };
 }

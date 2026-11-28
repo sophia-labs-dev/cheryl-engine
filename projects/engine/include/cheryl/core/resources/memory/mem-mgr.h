@@ -1,15 +1,16 @@
 #pragma once
 #include "typedefs.h"
 #include "release-context.h"
+#include "byte-pool.h"
 #include <enums.h>
 #include <templates/singleton.h>
 #include <chrono>
 #include <bit>
 
 namespace CE::Memory {
-    /** One coherent shared byte-domain snapshot, independent of formatting/logging. */
+    /** One coherent selected byte-domain snapshot, independent of formatting/logging. */
     struct Stats {
-        ::CE::Diagnostics::DomainId domain = 0; ///< Shared void-block bookkeeping identity across growth-policy facades.
+        ::CE::Diagnostics::DomainId domain = 0; ///< Selected void-block domain identity, independent of growth policy.
         std::size_t total_bytes = 0; ///< Bytes in recorded backing owners, including checked-out and reusable ranges.
         std::size_t available_bytes = 0; ///< Bytes in reusable pool records.
         std::size_t owners = 0; ///< Recorded full backing allocations.
@@ -31,18 +32,28 @@ namespace CE::Memory {
 
     private:
         std::shared_ptr<void> lifetime_token_ = std::allocate_shared<int>(Detail::ControlAllocator<int>{}, 0);
-        const std::shared_ptr<::CE::Memory::ByteReleaseContext> release_context_ = std::allocate_shared<::CE::Memory::ByteReleaseContext>(Detail::ControlAllocator<::CE::Memory::ByteReleaseContext>{});
+        const std::shared_ptr<::CE::Memory::ByteReleaseContext> release_context_;
+        const bool default_pool_;
 
     public:
         /** Retained return interface that may outlive this facade. */
         using release_context_type = ::CE::Memory::ByteReleaseContext;
 
-        Manager() = default;
+        Manager() : Manager(BytePool{}) {}
+        /** Bind this facade and its retained return context to pool. */
+        explicit Manager(const BytePool& pool)
+        : AbstractBlockManager<void>(pool.state_),
+          release_context_(Detail::make_byte_release_context(this->state_)),
+          default_pool_(pool.default_pool_) {}
         ~Manager() override { lifetime_token_.reset(); }
         // Legacy liveness observation only; it neither pins the facade nor synchronizes teardown.
         [[nodiscard]] std::weak_ptr<void> lifetime_token() const { return lifetime_token_; }
         // Capture while the facade is live; final release may then outlive its destruction.
         [[nodiscard]] std::shared_ptr<release_context_type> release_context() const { return release_context_; }
+        /** Selected pool identity; observes no mutable bookkeeping or counters. */
+        [[nodiscard]] CE::Diagnostics::DomainId diagnostic_id() const noexcept { return this->state_->domain; }
+        /** Whether this facade uses the Engine-owned default pool. */
+        [[nodiscard]] bool uses_default_pool() const noexcept { return default_pool_; }
         // Shared byte-domain statistics; free percentage is n/a when total bytes are zero.
         [[nodiscard]] std::string stats();
         // Shared byte-domain snapshot; no formatting/logging while collections lock.
@@ -69,17 +80,7 @@ namespace CE::Memory {
     private:
         // retrieve an allocation with the given length - returns a section of an allocation at least big enough to fill the request
         [[nodiscard]] static ::CE::Memory::HeapBlock allocate(size_t length, std::align_val_t alignment) {
-            alignment = static_cast<std::align_val_t>(std::bit_ceil(static_cast<std::size_t>(alignment)));
-            auto deleter = [alignment, length](void* p) {
-                ::operator delete[](p, alignment);
-                Detail::backing_allocations.released(length);
-                ++Detail::thread_allocations.backing_frees;
-            };
-            auto* raw = ::operator new[](length, alignment);
-            Detail::backing_allocations.acquired(length);
-            ++Detail::thread_allocations.backing_calls;
-            const auto ptr = std::shared_ptr<void>(raw, deleter, Detail::ControlAllocator<void>{});
-            return {ptr, ptr, ::CE::Memory::Pointers::calculate_alignment(ptr.get()), length};
+            return Detail::allocate_byte_backing(length, alignment);
         }
 
     public:
@@ -108,7 +109,7 @@ namespace CE::Memory {
  * @brief Create a live byte-manager facade and retained release context over shared void bookkeeping.
  * @tparam growth_factor_ Positive default multiplier used only by greedy growth.
  * @tparam growth_base_ Nonnegative default added-byte allowance.
- * No backing allocation occurs until checkout/preallocation. Different growth-policy specializations share the same byte domain.
+ * No backing allocation occurs until checkout/preallocation. Default-constructed growth-policy specializations share the Engine-owned default byte domain. Explicit BytePool construction retains that selected domain instead.
  */
 
 /**

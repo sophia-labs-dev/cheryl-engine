@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cheryl/assets/resources/image-canvas.h>
+#include <cheryl/assets/resources/image-upload-cache.h>
+
 /** @file
  * @brief Backend-neutral immutable images, geometry, programs, parameters, pipelines and resource providers.
  * @see [Rendering guide](cheryl-guide:rendering/pipelines-and-materials)

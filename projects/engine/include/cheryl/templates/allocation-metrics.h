@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <memory>
 #include <memory_resource>
+#include <cheryl/export.h>
 
 namespace CE::Memory::Detail {
     // Attribution to the calling thread, including while another thread computes.
@@ -11,7 +12,7 @@ namespace CE::Memory::Detail {
         std::size_t control_calls = 0, control_frees = 0, checkouts = 0;
         bool operator==(const ThreadAllocationCounts&) const = default;
     };
-    inline thread_local ThreadAllocationCounts thread_allocations;
+    extern CE_API thread_local ThreadAllocationCounts thread_allocations;
     // Allocation requests, not allocator arena overhead or resident memory.
     // Independent atomics are descriptive counters, not a transactional snapshot.
     struct AllocationSnapshot {
@@ -34,8 +35,8 @@ namespace CE::Memory::Detail {
             return {calls.load(), frees.load(), bytes.load(), live.load(), peak.load()};
         }
     };
-    inline AllocationCounter backing_allocations, metadata_allocations, control_allocations;
-    inline std::atomic<std::size_t> byte_checkout_calls{0}, byte_checkout_requested_bytes{0};
+    extern CE_API AllocationCounter backing_allocations, metadata_allocations, control_allocations;
+    extern CE_API std::atomic<std::size_t> byte_checkout_calls, byte_checkout_requested_bytes;
 
     // Observe the actual PMR requests, including prepaid return nodes and spare
     // banks, while preserving the selected metadata backend and failure policy.

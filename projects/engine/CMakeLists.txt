@@ -9,6 +9,12 @@ add_subdirectory(private/diagnostics)
 add_library(${TARGET_LIB_ENGINE} ${CHERYL_LIBRARY_TYPE} ${CHERYL_ENGINE_SOURCES})
 add_library(Cheryl::Engine ALIAS ${TARGET_LIB_ENGINE})
 cheryl_register_public_component(${TARGET_LIB_ENGINE})
+target_compile_definitions(${TARGET_LIB_ENGINE} INTERFACE
+    CHERYL_HAS_SHARED_BYTE_POOL=1 CHERYL_HAS_PMR=1 CHERYL_HAS_SPATIAL_GEOMETRY=1
+    CHERYL_HAS_HEX_CHART=1 CHERYL_HAS_GLOBE_GRID=1 CHERYL_HAS_TIMING_RECORDER=1
+    CHERYL_HAS_IMAGE_CANVAS=1 CHERYL_HAS_IMAGE_CROP=1 CHERYL_HAS_IMAGE_UPLOAD_CACHE=1)
+set_source_files_properties(src/assets/image-canvas.cpp PROPERTIES
+    COMPILE_OPTIONS "$<$<AND:$<CONFIG:Debug>,$<CXX_COMPILER_ID:GNU,Clang>>:-O2>")
 set_target_properties(${TARGET_LIB_ENGINE} PROPERTIES
     VERSION "${VERSION_PROJECT_ENGINE}"
     OUTPUT_NAME "${OUTPUT_LIB_ENGINE}"
@@ -17,6 +23,17 @@ set_target_properties(${TARGET_LIB_ENGINE} PROPERTIES
 cheryl_configure_library(${TARGET_LIB_ENGINE} ENGINE)
 if(CHERYL_BUILD_TESTS)
     target_compile_definitions(${TARGET_LIB_ENGINE} PRIVATE CHERYL_LOGGING_TEST_HOOKS=1)
+    add_executable(cheryl-timing-tests tests/timing-recorder/main.cpp)
+    target_link_libraries(cheryl-timing-tests PRIVATE Cheryl::Engine)
+    target_include_directories(cheryl-timing-tests PRIVATE
+        "${CHERYL_REPOSITORY_ROOT}/extern/json/single_include")
+    add_test(NAME diagnostics.timing_recorder COMMAND cheryl-timing-tests)
+    add_executable(cheryl-image-tests
+        tests/unit/src/assets/image-canvas.cpp
+        tests/unit/src/assets/image-crop.cpp
+        tests/unit/src/assets/image-upload-cache.cpp)
+    target_link_libraries(cheryl-image-tests PRIVATE Cheryl::Engine gtest_main)
+    add_test(NAME assets.cpu_images COMMAND cheryl-image-tests)
 endif()
 target_compile_features(${TARGET_LIB_ENGINE} PUBLIC cxx_std_23)
 target_include_directories(${TARGET_LIB_ENGINE} PUBLIC

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cheryl/generation/terrain-recipe.h>
+#include <cheryl/generation/random.h>
+
 #include <cheryl/generation/maze.h>
 #include <cheryl/generation/traversal.h>
 #include <cheryl/generation/configuration.h>
@@ -19,3 +22,6 @@
 #include <cheryl/generation/runtime-admission.h>
 #include <cheryl/generation/background-weather.h>
 #include <cheryl/generation/settlement-sites.h>
+#include <cheryl/generation/geography.h>
+#include <cheryl/generation/biomes.h>
+#include <cheryl/generation/hex-region.h>
