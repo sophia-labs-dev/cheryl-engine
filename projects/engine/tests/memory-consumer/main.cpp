@@ -120,7 +120,8 @@ namespace {
         using Traits = std::allocator_traits<Alloc>;
         static_assert(std::is_same_v<typename Traits::template rebind_alloc<double>, Service<double>>);
         static_assert(std::is_same_v<decltype(Traits::select_on_container_copy_construction(std::declval<const Alloc&>())), Alloc>);
-        static_assert(Traits::is_always_equal::value && Traits::propagate_on_container_swap::value);
+        static_assert(Traits::is_always_equal::value == std::is_same_v<Alloc, A::ObjectAllocator<int>>);
+        static_assert(Traits::propagate_on_container_swap::value);
         static_assert(Traits::propagate_on_container_move_assignment::value);
         Alloc alloc;
         EXPECT_EQ(Traits::select_on_container_copy_construction(alloc), alloc);
@@ -248,6 +249,68 @@ namespace {
 
 TEST(allocator_containers, default_bytes) {
     bytes<A::DefaultAllocator>();
+}
+TEST(allocator_containers, default_pool_identity) {
+    using Alloc = A::DefaultAllocator<int>;
+    using Manager = Alloc::manager_type;
+    const auto first_pool = CE::Memory::BytePool::create();
+    const auto second_pool = CE::Memory::BytePool::create();
+    auto first_manager = std::make_shared<Manager>(first_pool);
+    auto sibling_manager = std::make_shared<Manager>(first_pool);
+    auto second_manager = std::make_shared<Manager>(second_pool);
+    auto default_manager = std::make_shared<Manager>();
+    Alloc lazy, other_lazy;
+    Alloc first(first_manager), sibling(sibling_manager), second(second_manager), explicit_default(default_manager);
+    A::DefaultAllocator<double> rebound(first);
+    const auto before = CE::Memory::Detail::thread_allocations;
+    EXPECT_EQ(lazy, other_lazy);
+    EXPECT_EQ(lazy, explicit_default);
+    EXPECT_EQ(explicit_default, lazy);
+    EXPECT_NE(lazy, first);
+    EXPECT_NE(first, lazy);
+    EXPECT_EQ(first, sibling);
+    EXPECT_EQ(first, rebound);
+    EXPECT_NE(first, second);
+    EXPECT_EQ(CE::Memory::Detail::thread_allocations, before);
+    static_assert(noexcept(first == second));
+    static_assert(!std::allocator_traits<Alloc>::is_always_equal::value);
+
+    auto* shared = first.allocate(4);
+    sibling.deallocate(shared, 4); // Equal managers return each other's leases.
+    using Values = std::vector<int, Alloc>;
+    {
+        Values source({1, 2, 3}, first);
+        Values copied(source);
+        EXPECT_EQ(copied.get_allocator(), first);
+        EXPECT_EQ(copied, source);
+        EXPECT_NE(copied.data(), source.data());
+        auto* copied_data = copied.data();
+        Values moved(std::move(copied));
+        EXPECT_EQ(moved.get_allocator(), first);
+        EXPECT_EQ(moved.data(), copied_data);
+
+        Values destination({9}, second);
+        destination = source; // Nonpropagating copy retains its independent pool.
+        EXPECT_EQ(destination.get_allocator(), second);
+        EXPECT_EQ(destination, source);
+        EXPECT_NE(destination.data(), source.data());
+        auto* moved_data = moved.data();
+        destination = std::move(moved);
+        EXPECT_EQ(destination.get_allocator(), first);
+        EXPECT_EQ(destination.data(), moved_data);
+
+        Values swapped({7, 8}, second);
+        auto* swapped_data = swapped.data();
+        destination.swap(swapped);
+        EXPECT_EQ(destination.get_allocator(), second);
+        EXPECT_EQ(destination.data(), swapped_data);
+        EXPECT_EQ(swapped.get_allocator(), first);
+        EXPECT_EQ(swapped.data(), moved_data);
+    }
+    EXPECT_EQ(first_manager->diagnostics().available_bytes, first_manager->diagnostics().total_bytes);
+    EXPECT_EQ(second_manager->diagnostics().available_bytes, second_manager->diagnostics().total_bytes);
+    EXPECT_EQ(first_manager->diagnostics().domain, sibling_manager->diagnostics().domain);
+    EXPECT_NE(first_manager->diagnostics().domain, second_manager->diagnostics().domain);
 }
 TEST(allocator_containers, object_bytes) {
     bytes<A::ObjectAllocator>();

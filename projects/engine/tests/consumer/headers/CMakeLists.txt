@@ -32,6 +32,14 @@ set(consumer_headers
     cheryl/core/logging/log-names.h
     cheryl/core/logging/logger.h
     cheryl/core/io/standard-streams.h
+    cheryl/core/diagnostics/timing-recorder.h
+    cheryl/core/resources/memory/byte-pool.h
+    cheryl/core/resources/memory/pmr.h
+    cheryl/math/spatial.h
+    cheryl/maps/hex-chart.h
+    cheryl/maps/globe-grid.h
+    cheryl/assets/resources/image-canvas.h
+    cheryl/assets/resources/image-upload-cache.h
     cheryl/core/resources/asset-management/asset-loader.h
     cheryl/assets/definitions/animation.h
     cheryl/assets/selection/tile-selection.h

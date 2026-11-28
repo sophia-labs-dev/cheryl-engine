@@ -41,6 +41,7 @@
 #include <memory_resource>
 #include <cstdint>
 #include <type_traits>
+#include <cheryl/export.h>
 
 class Test_iManage;
 
@@ -309,20 +310,11 @@ namespace CE::Memory::Ordering {
 
 namespace CE::Memory {
 
-    /**
- * Bookkeeping shared by managers of the same T: registry owns full allocations,
- * sections partitions split allocations, and pool records reusable ranges.
- * stale timestamps complete free owners; release queues them for culling.
- * A retained State keeps this bookkeeping alive after a manager facade dies.
- */
-    template <typename T> struct BlockManagement {
-        /** Monotonic source for whole-free-owner staleness. */
-        using clock = std::chrono::steady_clock;
-        /** Timestamp in the bookkeeping clock domain. */
-        using tpoint = std::chrono::time_point<clock>;
-
-        /** All pool, partition, and culling records retained for one T specialization. */
-        struct State {
+    namespace Detail {
+        /** Retained pool, partition and culling storage for one T domain. */
+        template <typename T> struct BlockDomainState {
+            using clock = std::chrono::steady_clock;
+            using tpoint = std::chrono::time_point<clock>;
             Detail::ObservedMetadataResource metadata_;
             const ::CE::Diagnostics::DomainId domain = ::CE::Diagnostics::next_domain_id(); ///< Shared per-T bookkeeping identity.
             using PoolRecords = std::pmr::set<Block<T>, Ordering::PoolOrder<T>>;
@@ -352,7 +344,7 @@ namespace CE::Memory {
 
             // The resource is metadata-only and must outlive this State. Normal
             // Engine uses new_delete_resource explicitly, never global default PMR.
-            explicit State(std::pmr::memory_resource* metadata = Detail::PoolProbe<T>::metadata())
+            explicit BlockDomainState(std::pmr::memory_resource* metadata = Detail::PoolProbe<T>::metadata())
             : metadata_(metadata),
               pool(std::allocator_arg, std::pmr::polymorphic_allocator<>(&metadata_)),
               sections(std::allocator_arg, std::pmr::polymorphic_allocator<>(&metadata_)),
@@ -364,13 +356,34 @@ namespace CE::Memory {
               stale_spares(&metadata_) {}
         };
 
+        // The Engine binary owns raw-byte state and its destruction code. These
+        // functions construct only storage; they must not enter a Manager facade.
+        [[nodiscard]] CE_API std::shared_ptr<BlockDomainState<void>> shared_byte_state();
+        [[nodiscard]] CE_API std::shared_ptr<BlockDomainState<void>> create_byte_state();
+    }
+
+    /** Default bookkeeping per T, or retained explicitly selected instance state.
+     * The void default is exported by Engine; typed defaults retain their existing
+     * specialization-local slot bookkeeping. Legacy static aliases use only the
+     * default state. Instance operations must use state_.
+     */
+    template <typename T> struct BlockManagement {
+        using State = Detail::BlockDomainState<T>;
+        using clock = typename State::clock;
+        using tpoint = typename State::tpoint;
+
         static std::shared_ptr<State> shared_state() {
-            static auto state = std::allocate_shared<State>(Detail::ControlAllocator<State>{});
-            return state;
+            if constexpr (std::is_void_v<T>) {
+                return Detail::shared_byte_state();
+            } else {
+                static auto state = std::allocate_shared<State>(Detail::ControlAllocator<State>{});
+                return state;
+            }
         }
 
         // Keep the established access points while making the storage's lifetime
-        // independent of the singleton facades that use it.
+        // independent of the singleton facades that use it. These legacy aliases
+        // describe the default domain only; instance operations use state_.
         inline static auto& pool = shared_state()->pool; ///< Legacy reference into retained shared state; obey its lock/invariants.
         inline static auto& sections =
             shared_state()->sections; ///< Legacy partition reference; compound edits require transactions/quiescence.
@@ -378,7 +391,10 @@ namespace CE::Memory {
         inline static auto& stale = shared_state()->stale;       ///< Legacy stale-time map reference protected by its mutex.
         inline static auto& release = shared_state()->release;   ///< Legacy pending-release reference protected by its mutex.
 
+        BlockManagement() = default;
+
     protected:
+        explicit BlockManagement(std::shared_ptr<State> state) : state_(std::move(state)) {}
         std::shared_ptr<State> state_ = shared_state(); ///< Retained per-T collections independent of a manager facade's lifetime.
     };
 
@@ -421,6 +437,8 @@ namespace CE::Memory {
         void release_culled() override { ::CE::Memory::BlockTransactions<T>::release_culled(this->state_); }
 
     protected:
+        explicit AbstractBlockManager(std::shared_ptr<typename BlockManagement<T>::State> state)
+        : BlockManagement<T>(std::move(state)) {}
         template <typename Tuple> static std::shared_mutex& get_mutex(Tuple& tuple) { return std::get<0>(tuple); }
 
         template <typename... Tuples> static void read_lock(Tuples&... tuples) {

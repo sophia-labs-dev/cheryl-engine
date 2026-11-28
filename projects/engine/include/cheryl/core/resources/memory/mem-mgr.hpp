@@ -18,18 +18,18 @@ namespace CE::Memory {
      */
     template <double gf_, int32_t gb_> Stats Manager<gf_, gb_>::diagnostics() const {
         Stats result{this->state_->domain};
-        std::shared_lock l1(get_mutex(pool), std::defer_lock);
-        std::shared_lock l2(get_mutex(sections), std::defer_lock);
-        std::shared_lock l3(get_mutex(registry), std::defer_lock);
-        std::shared_lock l4(get_mutex(release), std::defer_lock);
+        std::shared_lock l1(get_mutex(this->state_->pool), std::defer_lock);
+        std::shared_lock l2(get_mutex(this->state_->sections), std::defer_lock);
+        std::shared_lock l3(get_mutex(this->state_->registry), std::defer_lock);
+        std::shared_lock l4(get_mutex(this->state_->release), std::defer_lock);
         std::lock(l1, l2, l3, l4);
-        for (const auto& b : std::get<1>(this->pool))
+        for (const auto& b : std::get<1>(this->state_->pool))
             result.available_bytes += b.length;
-        for (const auto& b : std::get<1>(this->registry))
+        for (const auto& b : std::get<1>(this->state_->registry))
             result.total_bytes += b.length;
-        result.owners = std::get<1>(this->registry).size();
-        result.ranges = std::get<1>(this->sections).size();
-        result.pending_release = std::get<1>(this->release).size();
+        result.owners = std::get<1>(this->state_->registry).size();
+        result.ranges = std::get<1>(this->state_->sections).size();
+        result.pending_release = std::get<1>(this->state_->release).size();
         return result;
     }
 
@@ -78,8 +78,8 @@ namespace CE::Memory {
     template <double gf_, int32_t gb_> std::string Manager<gf_, gb_>::debug_info() {
         std::vector<ByteBlock> snapshot;
         {
-            std::shared_lock lock(get_mutex(pool));
-            snapshot.assign(std::get<1>(this->pool).begin(), std::get<1>(this->pool).end());
+            std::shared_lock lock(get_mutex(this->state_->pool));
+            snapshot.assign(std::get<1>(this->state_->pool).begin(), std::get<1>(this->state_->pool).end());
         }
         std::stringstream ss;
         for (const auto& b : snapshot)

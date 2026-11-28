@@ -23,6 +23,8 @@ endif()
 find_package(Threads REQUIRED)
 set(cheryl_memory_engine "${cheryl_memory_root}/projects/engine")
 add_library(cheryl-memory-cpu STATIC
+    "${cheryl_memory_engine}/src/core/resources/memory/byte-pool.cpp"
+    "${cheryl_memory_engine}/src/core/resources/memory/pmr.cpp"
     "${cheryl_memory_engine}/src/internal/diagnostics.cpp"
     "${cheryl_memory_engine}/src/internal/exceptions.cpp"
     "${cheryl_memory_engine}/src/core/io/standard-streams.cpp"
