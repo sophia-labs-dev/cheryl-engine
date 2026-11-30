@@ -21,6 +21,7 @@
 #include <cheryl/generation/regional.h>
 #include <cheryl/generation/runtime-admission.h>
 #include <cheryl/generation/background-weather.h>
+#include <cheryl/generation/partitioned-weather.h>
 #include <cheryl/generation/settlement-sites.h>
 #include <cheryl/generation/geography.h>
 #include <cheryl/generation/biomes.h>
