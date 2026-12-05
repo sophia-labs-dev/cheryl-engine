@@ -144,6 +144,19 @@ class RunnerTests(unittest.TestCase):
                 search = self.environments[0]["PATH"].split(ci.os.pathsep)
                 self.assertEqual(search, [str(self.build), "existing search path"] if platform == "win32" else ["existing search path"])
 
+    def test_configure(self):
+        for platform in ("linux", "win32"):
+            with self.subTest(platform=platform), patch.object(ci.sys, "platform", platform):
+                self.commands.clear()
+                self.environments.clear()
+                self.invoke("--profile", "modules", "--phase", "configure", "--sdk", "--linkage", "shared")
+                self.assertEqual(len(self.commands), 2)
+                self.assertEqual(self.commands[0][:2], ["cmake", "-S"])
+                self.assertIn("-DCHERYL_BUILD_SDK=ON", self.commands[0])
+                self.assertIn("-DCHERYL_BUILD_SHARED_LIBS=ON", self.commands[0])
+                self.assertIn("-DCHERYL_BUILD_UI_RMLUI=ON", self.commands[0])
+                self.assertEqual(self.commands[1][-1], "--check")
+
     def test_headless(self):
         output = self.invoke("--profile", "headless", "--hwloc", "ON")
         command = next(command for command in self.commands if command[0] == "ctest")

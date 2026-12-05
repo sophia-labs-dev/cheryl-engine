@@ -1,13 +1,13 @@
 {
   "format": 1,
   "kind": "maintenance",
-  "source_revision": "9775bf2768e2a6a7736518cba4aab0d5c0dedb99",
+  "source_revision": "07d9989d1c4d4bb273a2832346b656935868eba6",
   "stable_revision": "9b15947ce691b058645d0300c620265984da3c15",
   "stable_tag": "v4.0.0",
   "versions": {
     "VERSION_PROJECT_APP_DEMO": "1.0.6",
-    "VERSION_PROJECT_CHERYL": "4.1.53",
-    "VERSION_PROJECT_ENGINE": "4.0.25",
+    "VERSION_PROJECT_CHERYL": "4.1.57",
+    "VERSION_PROJECT_ENGINE": "4.0.26",
     "VERSION_PROJECT_MODULE_AUDIO_MINIAUDIO": "1.0.7",
     "VERSION_PROJECT_MODULE_CONSOLE": "4.1.7",
     "VERSION_PROJECT_MODULE_DEBUG_TERMINAL_LINUX": "1.0.7",

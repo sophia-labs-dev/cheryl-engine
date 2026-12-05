@@ -54,6 +54,42 @@ cheryl_sdk_assert_runtime_abi(Cheryl::External_Freetype "freetype.dll")
 ''')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_freetype_optimized_configuration(self):
+        result = self.configure('''
+set(CMAKE_BUILD_TYPE RelWithDebInfo)
+function(find_package)
+  add_library(freetype SHARED IMPORTED)
+  set_target_properties(freetype PROPERTIES IMPORTED_CONFIGURATIONS "DEBUG;RELEASE"
+    IMPORTED_LOCATION_DEBUG "/native/debug/bin/freetyped.dll"
+    IMPORTED_LOCATION_RELEASE "/native/bin/freetype.dll")
+  add_library(Freetype::Freetype INTERFACE IMPORTED)
+  target_link_libraries(Freetype::Freetype INTERFACE freetype)
+endfunction()
+cheryl_sdk_find_external(Freetype "")
+cheryl_sdk_assert_runtime_abi(Cheryl::External_Freetype "freetype.dll")
+foreach(configuration IN ITEMS RELWITHDEBINFO MINSIZEREL)
+  get_target_property(mapped freetype MAP_IMPORTED_CONFIG_${configuration})
+  if(NOT mapped STREQUAL "RELEASE")
+    message(FATAL_ERROR "Optimized native configuration did not select Release: ${mapped}")
+  endif()
+endforeach()
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_freetype_supplied_mapping(self):
+        result = self.configure('''
+set(CMAKE_BUILD_TYPE RelWithDebInfo)
+add_library(Freetype::Freetype SHARED IMPORTED)
+set_target_properties(Freetype::Freetype PROPERTIES IMPORTED_CONFIGURATIONS "DEBUG;RELEASE"
+  MAP_IMPORTED_CONFIG_RELWITHDEBINFO DEBUG
+  IMPORTED_LOCATION_DEBUG "/native/debug/bin/freetyped.dll"
+  IMPORTED_LOCATION_RELEASE "/native/bin/freetype.dll")
+cheryl_sdk_find_external(Freetype "")
+cheryl_sdk_assert_runtime_abi(Cheryl::External_Freetype "freetype.dll")
+''')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("found freetyped.dll", result.stderr)
+
     def test_runtime_abi(self):
         result = self.configure('''
 file(WRITE "${CMAKE_BINARY_DIR}/libicuuc.so.78.1" "fixture")
@@ -140,6 +176,7 @@ set_target_properties(native PROPERTIES IMPORTED_CONFIGURATIONS "RELEASE;DEBUG"
   MAP_IMPORTED_CONFIG_RELWITHDEBINFO DEBUG
   IMPORTED_LOCATION_RELEASE "/consumer/release/freetype7.dll"
   IMPORTED_LOCATION_DEBUG "/consumer/debug/freetype6.dll")
+cheryl_sdk_map_optimized_configurations(native)
 cheryl_sdk_assert_runtime_abi(native "freetype6.dll")
 cheryl_sdk_runtime_directories(native directories)
 if(NOT directories STREQUAL "/consumer/debug")
