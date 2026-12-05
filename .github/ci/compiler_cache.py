@@ -14,11 +14,11 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PREFIX = re.compile(r"ccache-v3-(?:Linux-[A-Za-z0-9_]+-linux-(?:gcc14|clang18)|Windows-[A-Za-z0-9_]+-windows-msvc)")
+PREFIX = re.compile(r"ccache-v3-(?:Linux-[A-Za-z0-9_]+-linux-(?:gcc14|clang19)|Windows-[A-Za-z0-9_]+-windows-msvc)")
 LEGACY_PREFIXES = {
     "linux-gcc14": ("ubuntu-24.04", ("linux-gcc-hwloc-Release", "linux-gcc-neutral-Release",
                                     "linux-modules-Release", "linux-modules-shared-Release")),
-    "linux-clang18": ("ubuntu-24.04", ("linux-clang-debug-Debug",)),
+    "linux-clang19": ("ubuntu-24.04", ("linux-clang-debug-Debug",)),
     "windows-msvc": ("windows-2025", ("windows-msvc-hwloc-RelWithDebInfo",
                                       "windows-modules-RelWithDebInfo", "windows-modules-shared-RelWithDebInfo")),
 }

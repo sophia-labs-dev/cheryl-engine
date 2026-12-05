@@ -334,7 +334,7 @@ class PlanTests(unittest.TestCase):
             ("ubuntu-24.04", "linux-gcc-neutral", "Release", "Linux", "linux-gcc14"),
             ("ubuntu-24.04", "linux-modules", "Release", "Linux", "linux-gcc14"),
             ("ubuntu-24.04", "linux-modules-shared", "Release", "Linux", "linux-gcc14"),
-            ("ubuntu-24.04", "linux-clang-debug", "Debug", "Linux", "linux-clang18"),
+            ("ubuntu-24.04", "linux-clang-debug", "Debug", "Linux", "linux-clang19"),
             ("windows-2025", "windows-msvc-hwloc", "RelWithDebInfo", "Windows", "windows-msvc"),
             ("windows-2025", "windows-modules", "RelWithDebInfo", "Windows", "windows-msvc"),
             ("windows-2025", "windows-modules-shared", "RelWithDebInfo", "Windows", "windows-msvc"),

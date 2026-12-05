@@ -136,7 +136,7 @@ class MetadataTests(unittest.TestCase):
                 compiler.metadata(prefix, environment=ENVIRONMENT, event={}, root=self.root)
 
     def test_families(self):
-        for prefix in (PREFIX, "ccache-v3-Linux-X64-linux-clang18", "ccache-v3-Windows-X64-windows-msvc"):
+        for prefix in (PREFIX, "ccache-v3-Linux-X64-linux-clang19", "ccache-v3-Windows-X64-windows-msvc"):
             with self.subTest(prefix=prefix):
                 result = compiler.metadata(prefix, environment=ENVIRONMENT, event={}, root=self.root)
                 self.assertEqual(result["current-key"], f"{prefix}-main-12345-2")
@@ -570,7 +570,7 @@ class WorkflowTests(unittest.TestCase):
             (PREFIX, "ubuntu-24.04", "linux-gcc-neutral-Release"),
             (PREFIX, "ubuntu-24.04", "linux-modules-Release"),
             (PREFIX, "ubuntu-24.04", "linux-modules-shared-Release"),
-            ("ccache-v3-Linux-X64-linux-clang18", "ubuntu-24.04", "linux-clang-debug-Debug"),
+            ("ccache-v3-Linux-X64-linux-clang19", "ubuntu-24.04", "linux-clang-debug-Debug"),
             ("ccache-v3-Windows-X64-windows-msvc", "windows-2025", "windows-msvc-hwloc-RelWithDebInfo"),
             ("ccache-v3-Windows-X64-windows-msvc", "windows-2025", "windows-modules-RelWithDebInfo"),
             ("ccache-v3-Windows-X64-windows-msvc", "windows-2025", "windows-modules-shared-RelWithDebInfo"),

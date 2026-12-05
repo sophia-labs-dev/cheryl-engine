@@ -23,7 +23,7 @@ KNOWN_PREFIXES = ("ccache-v1-", "ccache-v2-", "ccache-v3-", "dependencies-v1-", 
 ENVIRONMENT_KEY = re.compile(r"actions-env-cache-v[1-9][0-9]*-.+")
 SOURCE_KEY = re.compile(r"(build-deps-v2-.+-(?:main|develop)-sources-)[0-9a-f]{64}")
 COMPILER_POOL = re.compile(
-    r"(ccache-v3-(?:Linux|Windows)-[A-Za-z0-9_.]+-(?:linux-gcc14|linux-clang18|windows-msvc))-(?:main|develop|pr|branch)"
+    r"(ccache-v3-(?:Linux|Windows)-[A-Za-z0-9_.]+-(?:linux-gcc14|linux-clang19|windows-msvc))-(?:main|develop|pr|branch)"
 )
 LEGACY_COMPILER = re.compile(
     r"ccache-v([12])-(ubuntu-24\.04|windows-2025)-([A-Za-z0-9_.]+)-(.+)-(Release|Debug|RelWithDebInfo)"
@@ -35,7 +35,7 @@ LEGACY_FAMILIES = {
     ("ubuntu-24.04", "linux-gcc-neutral", "Release"): ("Linux", "linux-gcc14"),
     ("ubuntu-24.04", "linux-modules", "Release"): ("Linux", "linux-gcc14"),
     ("ubuntu-24.04", "linux-modules-shared", "Release"): ("Linux", "linux-gcc14"),
-    ("ubuntu-24.04", "linux-clang-debug", "Debug"): ("Linux", "linux-clang18"),
+    ("ubuntu-24.04", "linux-clang-debug", "Debug"): ("Linux", "linux-clang19"),
     ("windows-2025", "windows-msvc-hwloc", "RelWithDebInfo"): ("Windows", "windows-msvc"),
     ("windows-2025", "windows-modules", "RelWithDebInfo"): ("Windows", "windows-msvc"),
     ("windows-2025", "windows-modules-shared", "RelWithDebInfo"): ("Windows", "windows-msvc"),

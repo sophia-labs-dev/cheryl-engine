@@ -21,8 +21,8 @@
     ],
     "apt_extra": {
       "headless": [
-        "clang-18",
-        "clang-tools-18"
+        "clang-19",
+        "clang-tools-19"
       ],
       "modules": [
         "libgl-dev",
