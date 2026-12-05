@@ -33,7 +33,10 @@ namespace CE::Game {
         double elapsed_seconds = 0;                      ///< Monotonic UI elapsed time, independent of simulation policy.
         std::stop_source runtime_stop{std::nostopstate}; ///< Shared stop request endpoint.
 
-        void request_stop() const { static_cast<void>(runtime_stop.request_stop()); }
+        void request_stop() const {
+            auto source = runtime_stop;
+            static_cast<void>(source.request_stop());
+        }
     };
 
     /** One completed composition on the platform owner. Times bracket CPU/backend
