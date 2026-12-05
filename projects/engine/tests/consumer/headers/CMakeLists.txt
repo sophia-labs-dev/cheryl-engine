@@ -35,6 +35,7 @@ set(consumer_headers
     cheryl/core/diagnostics/timing-recorder.h
     cheryl/core/resources/memory/byte-pool.h
     cheryl/core/resources/memory/pmr.h
+    cheryl/core/resources/map-storage/cell-patch.h
     cheryl/math/spatial.h
     cheryl/maps/hex-chart.h
     cheryl/maps/globe-grid.h

@@ -36,9 +36,9 @@ namespace CE::Maps::CellPatches {
         bool valid_ = false;
 
         explicit Witness(std::string bytes);
-        friend Witness capture(const CE::Maps::Snapshot& base);
-        friend CE::Maps::Snapshot apply(const CE::Maps::Snapshot& base, const Patch& patch);
-        friend Patch diff(const CE::Maps::Snapshot& base, const CE::Maps::Snapshot& target);
+        friend CE_API Witness capture(const CE::Maps::Snapshot& base);
+        friend CE_API CE::Maps::Snapshot apply(const CE::Maps::Snapshot& base, const Patch& patch);
+        friend CE_API Patch diff(const CE::Maps::Snapshot& base, const CE::Maps::Snapshot& target);
 
     public:
         Witness() = default;

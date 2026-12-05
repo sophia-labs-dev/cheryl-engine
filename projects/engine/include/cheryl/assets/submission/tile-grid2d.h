@@ -82,13 +82,13 @@ namespace CE::Rendering::Submission {
         std::size_t vertex_count_{};
 
         PreparedTileGrid2D() = default;
-        friend PreparedTileGrid2D prepare_tile_grid(
+        friend CE_API PreparedTileGrid2D prepare_tile_grid(
             const TileGridLayout&,
             const CE::Assets::Grids::Definition&,
             CE::Rendering::Geometry::PixelSize,
             std::span<const TileGridCell>
         );
-        friend TileGrid2D upload_tile_grid(
+        friend CE_API TileGrid2D upload_tile_grid(
             const PreparedTileGrid2D&,
             std::shared_ptr<const CE::Rendering::Resources::Image>,
             std::shared_ptr<const CE::Rendering::Resources::Material>,
@@ -126,13 +126,13 @@ namespace CE::Rendering::Submission {
         std::vector<TileGridChunk2D> chunks_;
 
         TileGrid2D() = default;
-        friend TileGrid2D upload_tile_grid(
+        friend CE_API TileGrid2D upload_tile_grid(
             const PreparedTileGrid2D&,
             std::shared_ptr<const CE::Rendering::Resources::Image>,
             std::shared_ptr<const CE::Rendering::Resources::Material>,
             CE::Rendering::Resources::Provider&
         );
-        friend std::vector<DrawPacket2D> resolve_tile_grid(const TileGrid2D&, const TileGridView&, const DrawStyle2D&, const Context2D&);
+        friend CE_API std::vector<DrawPacket2D> resolve_tile_grid(const TileGrid2D&, const TileGridView&, const DrawStyle2D&, const Context2D&);
 
     public:
         TileGrid2D(const TileGrid2D&) = default;

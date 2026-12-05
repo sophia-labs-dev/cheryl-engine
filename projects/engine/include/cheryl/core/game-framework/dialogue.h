@@ -120,7 +120,7 @@ namespace CE::Dialogue {
         std::vector<std::vector<std::size_t>> choice_lookup_;
 
         Definition(const Draft& draft, std::size_t entry_index);
-        friend CompileResult compile(const Draft& draft, const OperationKeys& operations);
+        friend CE_API CompileResult compile(const Draft& draft, const OperationKeys& operations);
 
     public:
         Definition(const Definition&) = delete;
