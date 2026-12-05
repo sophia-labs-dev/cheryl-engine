@@ -5,7 +5,17 @@
 #include <utility>
 
 namespace CE::Memory::Detail {
+#if !defined(_WIN32) || defined(CE_ENGINE_STATIC)
     thread_local ThreadAllocationCounts thread_allocations;
+#endif
+    ThreadAllocationCounts& current_thread_allocations() noexcept {
+#if defined(_WIN32) && !defined(CE_ENGINE_STATIC)
+        static thread_local ThreadAllocationCounts counts;
+        return counts;
+#else
+        return thread_allocations;
+#endif
+    }
     AllocationCounter backing_allocations, metadata_allocations, control_allocations;
     std::atomic<std::size_t> byte_checkout_calls{0}, byte_checkout_requested_bytes{0};
 
@@ -27,11 +37,11 @@ namespace CE::Memory::Detail {
         auto deleter = [alignment, length](void* pointer) {
             ::operator delete[](pointer, alignment);
             backing_allocations.released(length);
-            ++thread_allocations.backing_frees;
+            ++current_thread_allocations().backing_frees;
         };
         auto* raw = ::operator new[](length, alignment);
         backing_allocations.acquired(length);
-        ++thread_allocations.backing_calls;
+        ++current_thread_allocations().backing_calls;
         const auto pointer = std::shared_ptr<void>(raw, deleter, ControlAllocator<void>{});
         return {pointer, pointer, Pointers::calculate_alignment(pointer.get()), length};
     }

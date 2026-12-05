@@ -89,6 +89,9 @@ def main(arguments=None):
     standalone_checks = ["consumer-worker-topology"]
     if testing:
         targets += suites + ["consumer-worker-topology"]
+        if args.linkage == "shared":
+            targets.append("tests-memory-containers")
+            standalone_checks.append("tests-memory-containers.allocator_containers.thread_counters")
         if args.hwloc == "ON":
             targets.append("tests-worker-topology-composition")
             suites.append("tests-worker-topology-composition")
@@ -114,7 +117,9 @@ def main(arguments=None):
         # Owner runners only: no aggregates or native desktop/device suites.
         pattern = "^(" + "|".join(re.escape(name) + r"\." for name in suites)
         pattern += "|" + "|".join(re.escape(name) + "$" for name in standalone_checks) + ")"
-        run(["ctest", "--test-dir", build, "--parallel", str(args.jobs), "--timeout", "120",
+        # Debug exception cases repeatedly resolve full instrumented stack traces.
+        timeout = "300" if args.build_type == "Debug" else "120"
+        run(["ctest", "--test-dir", build, "--parallel", str(args.jobs), "--timeout", timeout,
              "--no-tests=error", "--output-on-failure", "--output-junit", build / "junit.xml", "-R", pattern], source, environment)
         cases = ET.parse(build / "junit.xml").getroot().findall(".//testcase")
         skipped = [case.attrib["name"] for case in cases if case.find("skipped") is not None]

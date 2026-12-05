@@ -1,10 +1,10 @@
 # Reload declarations into the caller's scope, including standalone entry points.
 
 # Cheryl
-set(VERSION_PROJECT_CHERYL 4.1.43)
+set(VERSION_PROJECT_CHERYL 4.1.48)
 
 # Engine
-set(VERSION_PROJECT_ENGINE 4.0.22)
+set(VERSION_PROJECT_ENGINE 4.0.24)
 
 # Modules
 set(VERSION_PROJECT_MODULE_CONSOLE 4.1.5)

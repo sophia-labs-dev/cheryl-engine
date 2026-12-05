@@ -12,7 +12,10 @@ namespace CE::Memory::Detail {
         std::size_t control_calls = 0, control_frees = 0, checkouts = 0;
         bool operator==(const ThreadAllocationCounts&) const = default;
     };
+#if !defined(_WIN32) || defined(CE_ENGINE_STATIC)
     extern CE_API thread_local ThreadAllocationCounts thread_allocations;
+#endif
+    [[nodiscard]] CE_API ThreadAllocationCounts& current_thread_allocations() noexcept;
     // Allocation requests, not allocator arena overhead or resident memory.
     // Independent atomics are descriptive counters, not a transactional snapshot.
     struct AllocationSnapshot {
@@ -45,13 +48,13 @@ namespace CE::Memory::Detail {
         void* do_allocate(std::size_t bytes, std::size_t alignment) override {
             auto* result = upstream_->allocate(bytes, alignment);
             metadata_allocations.acquired(bytes);
-            ++thread_allocations.metadata_calls;
+            ++current_thread_allocations().metadata_calls;
             return result;
         }
         void do_deallocate(void* pointer, std::size_t bytes, std::size_t alignment) override {
             upstream_->deallocate(pointer, bytes, alignment);
             metadata_allocations.released(bytes);
-            ++thread_allocations.metadata_frees;
+            ++current_thread_allocations().metadata_frees;
         }
         bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
     public:
@@ -73,15 +76,15 @@ namespace CE::Memory::Detail {
         T* allocate(std::size_t count) {
             auto* result = std::allocator<T>{}.allocate(count);
             counter().acquired(count * sizeof(T));
-            if constexpr (Control) ++thread_allocations.control_calls;
-            else ++thread_allocations.metadata_calls;
+            if constexpr (Control) ++current_thread_allocations().control_calls;
+            else ++current_thread_allocations().metadata_calls;
             return result;
         }
         void deallocate(T* p, std::size_t count) noexcept {
             std::allocator<T>{}.deallocate(p, count);
             counter().released(count * sizeof(T));
-            if constexpr (Control) ++thread_allocations.control_frees;
-            else ++thread_allocations.metadata_frees;
+            if constexpr (Control) ++current_thread_allocations().control_frees;
+            else ++current_thread_allocations().metadata_frees;
         }
         template <class U> bool operator==(const ObservedAllocator<U, Control>&) const noexcept { return true; }
     };
