@@ -19,7 +19,7 @@ def main(arguments=None):
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--build-dir", type=Path, required=True)
     parser.add_argument("--profile", choices=("headless", "modules", "consumer"), required=True)
-    parser.add_argument("--phase", choices=("all", "build", "test"), default="all")
+    parser.add_argument("--phase", choices=("all", "configure", "build", "test"), default="all")
     parser.add_argument("--build-type", choices=("Release", "Debug", "RelWithDebInfo"), default="Release")
     parser.add_argument("--linkage", choices=("static", "shared"), default="static")
     parser.add_argument("--hwloc", choices=("ON", "OFF"), default="OFF")
@@ -110,6 +110,8 @@ def main(arguments=None):
         run(configure, source, environment)
         if modules:
             run([sys.executable, source / "tools/input/generate_controls.py", "--check"], source, environment)
+        if args.phase == "configure":
+            return
         run(["cmake", "--build", build, "--target", *targets, "--parallel", str(args.jobs)], source, environment)
     if args.phase == "build":
         return
