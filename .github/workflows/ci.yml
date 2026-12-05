@@ -58,7 +58,7 @@ jobs:
         include:
           - {name: linux-gcc-hwloc, os: ubuntu-24.04, cache_family: linux-gcc14, type: Release, hwloc: 'ON', cc: gcc-14, cxx: g++-14}
           - {name: linux-gcc-neutral, os: ubuntu-24.04, cache_family: linux-gcc14, type: Release, hwloc: 'OFF', cc: gcc-14, cxx: g++-14}
-          - {name: linux-clang-debug, os: ubuntu-24.04, cache_family: linux-clang18, type: Debug, hwloc: 'ON', cc: clang-18, cxx: clang++-18}
+          - {name: linux-clang-debug, os: ubuntu-24.04, cache_family: linux-clang19, type: Debug, hwloc: 'ON', cc: clang-19, cxx: clang++-19}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -401,7 +401,7 @@ jobs:
             legacy_3: linux-modules-Release
             legacy_4: linux-modules-shared-Release
           - os: ubuntu-24.04
-            cache_family: linux-clang18
+            cache_family: linux-clang19
             legacy_1: linux-clang-debug-Debug
             legacy_2: ''
             legacy_3: ''
