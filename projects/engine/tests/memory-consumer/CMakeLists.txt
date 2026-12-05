@@ -5,6 +5,7 @@ add_executable(tests-memory-containers main.cpp release.cpp scratch.cpp
     ../all-tests/src/resources/reservations.cpp
     ../all-tests/src/templates/block.cpp)
 target_link_libraries(tests-memory-containers PRIVATE Cheryl::Engine ${TARGET_LIB_TEST_MAIN})
+target_compile_options(tests-memory-containers PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/bigobj>")
 cheryl_discover_tests(tests-memory-containers)
 cheryl_add_header_probes(tests-allocator-header Cheryl::Engine NEUTRAL HEADERS
     cheryl/core/resources/memory/allocators/default-allocator.hpp
