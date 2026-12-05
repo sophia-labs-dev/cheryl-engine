@@ -46,7 +46,7 @@ class GamePackagingTests(unittest.TestCase):
         scanner = f'''
 cmake_minimum_required(VERSION 3.28)
 include("{module.with_name('CherylRuntimeDependencies.cmake').as_posix()}")
-macro(file operation)
+function(file operation)
   if("${{operation}}" STREQUAL "GET_RUNTIME_DEPENDENCIES")
     cmake_parse_arguments(scan "" "RESOLVED_DEPENDENCIES_VAR;UNRESOLVED_DEPENDENCIES_VAR;CONFLICTING_DEPENDENCIES_PREFIX"
       "EXECUTABLES;LIBRARIES;DIRECTORIES;PRE_EXCLUDE_REGEXES;POST_EXCLUDE_REGEXES" ${{ARGN}})
@@ -57,15 +57,26 @@ macro(file operation)
       message(FATAL_ERROR "Unrelated SDK libraries entered the game closure: ${{scan_LIBRARIES}}")
     endif()
     _file(WRITE "${{CMAKE_INSTALL_PREFIX}}/scan.txt" "executable closure")
-    set(${{scan_RESOLVED_DEPENDENCIES_VAR}} "{'' if static else (self.build / library).as_posix()}")
-    set(${{scan_UNRESOLVED_DEPENDENCIES_VAR}} "{'missing-runtime' if missing else ''}")
-    set(${{scan_CONFLICTING_DEPENDENCIES_PREFIX}}_FILENAMES "")
-  elseif("${{operation}}" STREQUAL "TO_CMAKE_PATH")
+    set(${{scan_RESOLVED_DEPENDENCIES_VAR}} "{'' if static else (self.build / library).as_posix()}" PARENT_SCOPE)
+    set(${{scan_UNRESOLVED_DEPENDENCIES_VAR}} "{'missing-runtime' if missing else ''}" PARENT_SCOPE)
+    set(${{scan_CONFLICTING_DEPENDENCIES_PREFIX}}_FILENAMES "" PARENT_SCOPE)
+  elseif(operation STREQUAL "TO_CMAKE_PATH")
     _file(TO_CMAKE_PATH "${{ARGV1}}" ${{ARGV2}})
+    set(${{ARGV2}} "${{${{ARGV2}}}}" PARENT_SCOPE)
   else()
     _file(${{ARGV}})
+    if(operation MATCHES "^(REAL_PATH|SHA256|READ)$")
+      set(${{ARGV2}} "${{${{ARGV2}}}}" PARENT_SCOPE)
+    elseif(operation STREQUAL "CREATE_LINK")
+      cmake_parse_arguments(PARSE_ARGV 3 link "SYMBOLIC;COPY_ON_ERROR" "RESULT" "")
+      if(link_RESULT)
+        set(${{link_RESULT}} "${{${{link_RESULT}}}}" PARENT_SCOPE)
+      endif()
+    elseif(operation STREQUAL "INSTALL")
+      set(CMAKE_INSTALL_MANIFEST_FILES "${{CMAKE_INSTALL_MANIFEST_FILES}}" PARENT_SCOPE)
+    endif()
   endif()
-endmacro()
+endfunction()
 set(CHERYL_PATCHELF_EXECUTABLE "${{CMAKE_COMMAND}}")
 set(CHERYL_NOTICE_PYTHON "${{CMAKE_COMMAND}}")
 function(execute_process)
@@ -105,6 +116,8 @@ endfunction()
         (self.source / "binary-tools.cmake").write_text(scanner, encoding="utf-8")
         contents = f'''
 cmake_minimum_required(VERSION 3.28)
+# Fixture targets use Linux filenames; WIN32 below selects the installer model.
+set(CMAKE_SYSTEM_NAME Linux)
 project(game_fixture LANGUAGES NONE)
 set(CMAKE_INSTALL_LIBDIR lib)
 # No compiler is enabled or invoked; generated targets only name fixture files.
@@ -141,7 +154,7 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/rpath.txt" "${{game_rpath}}")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def install(self, component="Game"):
-        return subprocess.run(["cmake", "--install", str(self.build), "--prefix", str(self.prefix),
+        return subprocess.run(["cmake", "--install", str(self.build), "--prefix", self.prefix.as_posix(),
                                "--component", component], text=True, capture_output=True, check=False)
 
     def assert_game_files(self):

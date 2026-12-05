@@ -62,7 +62,7 @@ namespace CE::Rendering::Submission {
 
         std::unordered_map<std::uint32_t, Binding> bindings_;
 
-        friend std::vector<DrawPacket2D> resolve_tilemap_layer(
+        friend CE_API std::vector<DrawPacket2D> resolve_tilemap_layer(
             const CE::Tilemaps::Map& map,
             CE::Tilemaps::LayerIndex layer,
             const TilemapBindings& bindings,
