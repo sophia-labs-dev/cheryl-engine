@@ -95,12 +95,15 @@ class RunnerTests(unittest.TestCase):
                     self.assertEqual("cheryl-sdk" in builds[0], sdk)
                     self.assertEqual("tests-worker-topology-composition" in builds[0], hwloc == "ON" and profile != "consumer")
                     self.assertEqual("tests-console-core" in builds[0], profile == "modules")
+                    self.assertEqual("tests-memory-containers" in builds[0], profile != "consumer" and linkage == "shared")
                 if checks:
                     pattern = re.compile(checks[0][checks[0].index("-R") + 1])
                     self.assertIsNotNone(pattern.search("consumer-worker-topology"))
                     self.assertEqual(bool(pattern.search("tests-worker-topology-composition.case")), hwloc == "ON")
                     self.assertEqual(bool(pattern.search("tests-ui-coexist.case")), profile == "modules")
                     self.assertEqual(bool(pattern.search("console.live_scripts")), profile == "modules")
+                    self.assertEqual(bool(pattern.fullmatch("tests-memory-containers.allocator_containers.thread_counters")),
+                                     linkage == "shared")
                     self.assertIsNone(pattern.search("acceptance-worker-topology-hwloc.native.binding"))
                     self.assertIsNone(pattern.search("all-engine.case"))
                 expected = [] if phase == "build" else ["cheryl-consumer", "cheryl-startup-consumer"]

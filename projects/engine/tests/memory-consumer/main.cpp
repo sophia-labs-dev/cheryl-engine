@@ -9,6 +9,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -250,6 +251,33 @@ namespace {
 TEST(allocator_containers, default_bytes) {
     bytes<A::DefaultAllocator>();
 }
+TEST(allocator_containers, thread_counters) {
+    auto& parent = CE::Memory::Detail::current_thread_allocations();
+#if !defined(_WIN32) || defined(CE_ENGINE_STATIC)
+    EXPECT_EQ(&parent, &CE::Memory::Detail::thread_allocations);
+#endif
+    const auto before = parent;
+    CE::Memory::Detail::ThreadAllocationCounts child_before, child_after;
+    bool separate = false;
+    std::thread worker([&] {
+        auto& child = CE::Memory::Detail::current_thread_allocations();
+        separate = &child != &parent;
+        child_before = child;
+        {
+            using Alloc = A::DefaultAllocator<int>;
+            auto manager = std::make_shared<Alloc::manager_type>(CE::Memory::BytePool::create());
+            Alloc allocator(manager);
+            auto* value = allocator.allocate(4);
+            allocator.deallocate(value, 4);
+        }
+        child_after = child;
+    });
+    worker.join();
+    EXPECT_TRUE(separate);
+    EXPECT_GT(child_after.backing_calls, child_before.backing_calls);
+    EXPECT_GT(child_after.backing_frees, child_before.backing_frees);
+    EXPECT_EQ(parent, before);
+}
 TEST(allocator_containers, default_pool_identity) {
     using Alloc = A::DefaultAllocator<int>;
     using Manager = Alloc::manager_type;
@@ -262,7 +290,7 @@ TEST(allocator_containers, default_pool_identity) {
     Alloc lazy, other_lazy;
     Alloc first(first_manager), sibling(sibling_manager), second(second_manager), explicit_default(default_manager);
     A::DefaultAllocator<double> rebound(first);
-    const auto before = CE::Memory::Detail::thread_allocations;
+    const auto before = CE::Memory::Detail::current_thread_allocations();
     EXPECT_EQ(lazy, other_lazy);
     EXPECT_EQ(lazy, explicit_default);
     EXPECT_EQ(explicit_default, lazy);
@@ -271,7 +299,7 @@ TEST(allocator_containers, default_pool_identity) {
     EXPECT_EQ(first, sibling);
     EXPECT_EQ(first, rebound);
     EXPECT_NE(first, second);
-    EXPECT_EQ(CE::Memory::Detail::thread_allocations, before);
+    EXPECT_EQ(CE::Memory::Detail::current_thread_allocations(), before);
     static_assert(noexcept(first == second));
     static_assert(!std::allocator_traits<Alloc>::is_always_equal::value);
 

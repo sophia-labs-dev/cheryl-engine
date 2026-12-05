@@ -89,6 +89,9 @@ def main(arguments=None):
     standalone_checks = ["consumer-worker-topology"]
     if testing:
         targets += suites + ["consumer-worker-topology"]
+        if args.linkage == "shared":
+            targets.append("tests-memory-containers")
+            standalone_checks.append("tests-memory-containers.allocator_containers.thread_counters")
         if args.hwloc == "ON":
             targets.append("tests-worker-topology-composition")
             suites.append("tests-worker-topology-composition")
