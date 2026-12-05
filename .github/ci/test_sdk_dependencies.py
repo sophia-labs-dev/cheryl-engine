@@ -10,11 +10,12 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class SdkDependencyTests(unittest.TestCase):
-    def configure(self, body):
+    def configure(self, body, *, system=None):
         with tempfile.TemporaryDirectory(prefix="cheryl-sdk-dependencies-") as directory:
             root = Path(directory)
             (root / "CMakeLists.txt").write_text(
                 'cmake_minimum_required(VERSION 3.28)\n'
+                + (f'set(CMAKE_SYSTEM_NAME {system})\n' if system else '') +
                 'project(sdk_dependencies LANGUAGES NONE)\n'
                 f'include("{ROOT.as_posix()}/cmake/CherylSdkDependencies.cmake")\n'
                 + body, encoding="utf-8")
@@ -343,7 +344,7 @@ endif()
 if(sdk_shared_runtime_dependencies MATCHES "deployment\\":\\"sdk")
   message(FATAL_ERROR "Imported native dependencies were bundled")
 endif()
-''')
+''', system="Linux")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_native_library(self):
