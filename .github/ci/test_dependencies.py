@@ -912,7 +912,7 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/hwloc-link.txt" CONTENT "$<TARGET_LI
     def test_sdk_shared_export(self):
         repository = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             (root / "source.cpp").write_text("int fixture() { return 0; }\n", encoding="utf-8")
             (root / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.28)
 project(sdk_export LANGUAGES NONE)
@@ -988,8 +988,12 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/build-links.txt"
             native.mkdir(parents=True)
             (native / "harfbuzzConfig.cmake").write_text(
                 'add_library(harfbuzz::harfbuzz SHARED IMPORTED)\n'
-                f'set_target_properties(harfbuzz::harfbuzz PROPERTIES IMPORTED_LOCATION "{root.as_posix()}/native/lib/libharfbuzz.so.0" '
-                'IMPORTED_SONAME "libharfbuzz.so.0")\n', encoding="utf-8")
+                'if(WIN32)\n'
+                f'    set_target_properties(harfbuzz::harfbuzz PROPERTIES IMPORTED_LOCATION "{root.as_posix()}/native/bin/harfbuzz.dll" '
+                f'IMPORTED_IMPLIB "{root.as_posix()}/native/lib/harfbuzz.lib")\n'
+                'else()\n'
+                f'    set_target_properties(harfbuzz::harfbuzz PROPERTIES IMPORTED_LOCATION "{root.as_posix()}/native/lib/libharfbuzz.so.0" '
+                'IMPORTED_SONAME "libharfbuzz.so.0")\nendif()\n', encoding="utf-8")
             (consumer / "CMakeLists.txt").write_text('''cmake_minimum_required(VERSION 3.28)
 project(sdk_consumer LANGUAGES NONE)
 set(CMAKE_CXX_COMPILE_OBJECT "unused")
@@ -1001,7 +1005,12 @@ target_link_libraries(consumer PRIVATE Cheryl::Engine)
 if(NOT TARGET harfbuzz::harfbuzz OR NOT TARGET Cheryl::External_HarfBuzz)
     message(FATAL_ERROR "Shared Cheryl did not discover its external native prerequisite")
 endif()
-if(NOT Cheryl_RUNTIME_DIRECTORIES MATCHES "/native/lib")
+if(WIN32)
+    set(native_runtime "/native/bin")
+else()
+    set(native_runtime "/native/lib")
+endif()
+if(NOT Cheryl_RUNTIME_DIRECTORIES MATCHES "${native_runtime}")
     message(FATAL_ERROR "Private native runtime directory is missing")
 endif()
 ''', encoding="utf-8")
@@ -1129,7 +1138,7 @@ cheryl_sdk_native_headers(TGUI::TGUI TGUI TGUI.hpp Config.hpp)
         template = repository / "cmake/templates/CherylConfig.cmake.in"
         for linkage, hwloc in (("static", True), ("static", False), ("shared", True)):
             with self.subTest(linkage=linkage, hwloc=hwloc), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
+                root = Path(temporary).resolve()
                 modules = root / "modules"
                 modules.mkdir()
                 package = root / "sdk/lib/cmake/Cheryl"
