@@ -72,7 +72,7 @@ namespace CE::Tilemaps {
 }
 
 /**
- * @fn CE::Tilemaps::TerrainMap::TerrainMap(const CE::Tilemaps::Map& base, CE::Tilemaps::LayerIndex layer, std::span<const CE::Tilemaps::TerrainLabel> labels, const CE::Assets::Tilesets::Rule& rule, std::span<const CE::Tilemaps::TileId> target_to_id)
+ * @fn CE::Tilemaps::TerrainMap::TerrainMap(const CE::Tilemaps::Map& base, CE::Tilemaps::LayerIndex layer, std::span<const TerrainLabel> labels, const CE::Assets::Tilesets::Rule& rule, std::span<const CE::Tilemaps::TileId> target_to_id)
  * @brief Copy inputs and derive one complete visual layer before returning.
  * @param base Nonempty, live finite Map copied in full; other layers are preserved.
  * @param layer Layer to derive, within base.layer_count().

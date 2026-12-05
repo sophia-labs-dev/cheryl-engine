@@ -159,7 +159,7 @@ namespace CE::Memory::Allocators {
         /** T uses retained raw/live tracking. A DIFFERENT U is a value subobject
          * (e.g. pair inside a rebound map node), not a whole T slot: construct it
          * directly, untracked, and destroy through the matching generic hook.
-         * This introduces no Pool<U> or static-tracker teardown dependency.
+         * This introduces no `Pool<U>` or static-tracker teardown dependency.
          * User exceptions propagate; no storage return or batch rollback occurs.
          */
         template <class U, class... Args> void construct(U* pointer, Args&&... args) {
