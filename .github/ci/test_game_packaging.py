@@ -44,6 +44,7 @@ class GamePackagingTests(unittest.TestCase):
                      f'"{package.as_posix()}/share/licenses")\n') + extra
         library = "fixture.dll" if windows else "libfixture.so.2.7"
         scanner = f'''
+cmake_minimum_required(VERSION 3.28)
 include("{module.with_name('CherylRuntimeDependencies.cmake').as_posix()}")
 macro(file operation)
   if("${{operation}}" STREQUAL "GET_RUNTIME_DEPENDENCIES")

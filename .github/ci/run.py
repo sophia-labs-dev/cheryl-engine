@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -85,6 +86,7 @@ def main(arguments=None):
         targets.append("cheryl-sdk")
     consumers = ["cheryl-consumer", "cheryl-startup-consumer"]
     suites = ["tests-engine", "tests-logging", "acceptance-engine", "acceptance-logging", "tests-worker-topology-json", "tests-startup"]
+    standalone_checks = ["consumer-worker-topology"]
     if testing:
         targets += suites + ["consumer-worker-topology"]
         if args.hwloc == "ON":
@@ -93,7 +95,10 @@ def main(arguments=None):
     if modules:
         owners = ("native-glfw", "opengl", "ui-tgui", "ui-rmlui", "audio-miniaudio")
         module_suites = [f"tests-{owner}" for owner in owners] + ["tests-ui-coexist"]
+        module_suites += ["tests-console-core", "tests-console-scenarios", "tests-console-runtime", "tests-console-settings"]
         targets += module_suites + [f"consumer-module-{owner}" for owner in owners] + ["first-game"]
+        targets += ["tests-console-allocation", "cheryl-live-scripts-tests", "cheryl-deferred-work-tests"]
+        standalone_checks += ["console_allocation", "console.live_scripts", "console.deferred_work"]
         targets.append("consumer-module-ui-tgui-native")
         suites += module_suites
         consumers += [f"cheryl-{owner}-consumer" for owner in owners]
@@ -107,7 +112,8 @@ def main(arguments=None):
         return
     if testing:
         # Owner runners only: no aggregates or native desktop/device suites.
-        pattern = "^(" + "|".join(name + r"\." for name in suites) + "|consumer-worker-topology$)"
+        pattern = "^(" + "|".join(re.escape(name) + r"\." for name in suites)
+        pattern += "|" + "|".join(re.escape(name) + "$" for name in standalone_checks) + ")"
         run(["ctest", "--test-dir", build, "--parallel", str(args.jobs), "--timeout", "120",
              "--no-tests=error", "--output-on-failure", "--output-junit", build / "junit.xml", "-R", pattern], source, environment)
         cases = ET.parse(build / "junit.xml").getroot().findall(".//testcase")

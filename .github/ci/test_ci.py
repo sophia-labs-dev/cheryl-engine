@@ -94,11 +94,13 @@ class RunnerTests(unittest.TestCase):
                                      [str(self.source), "-B", str(self.build), "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={configuration}"])
                     self.assertEqual("cheryl-sdk" in builds[0], sdk)
                     self.assertEqual("tests-worker-topology-composition" in builds[0], hwloc == "ON" and profile != "consumer")
+                    self.assertEqual("tests-console-core" in builds[0], profile == "modules")
                 if checks:
                     pattern = re.compile(checks[0][checks[0].index("-R") + 1])
                     self.assertIsNotNone(pattern.search("consumer-worker-topology"))
                     self.assertEqual(bool(pattern.search("tests-worker-topology-composition.case")), hwloc == "ON")
                     self.assertEqual(bool(pattern.search("tests-ui-coexist.case")), profile == "modules")
+                    self.assertEqual(bool(pattern.search("console.live_scripts")), profile == "modules")
                     self.assertIsNone(pattern.search("acceptance-worker-topology-hwloc.native.binding"))
                     self.assertIsNone(pattern.search("all-engine.case"))
                 expected = [] if phase == "build" else ["cheryl-consumer", "cheryl-startup-consumer"]
@@ -159,8 +161,14 @@ class RunnerTests(unittest.TestCase):
         build = next(command for command in self.commands if command[:2] == ["cmake", "--build"])
         self.assertIn("first-game", build)
         pattern = re.compile(next(command for command in self.commands if command[0] == "ctest")[-1])
-        for owner in ("native-glfw", "opengl", "ui-tgui", "ui-rmlui", "audio-miniaudio", "ui-coexist"):
+        for owner in ("native-glfw", "opengl", "ui-tgui", "ui-rmlui", "audio-miniaudio", "ui-coexist",
+                      "console-core", "console-scenarios", "console-runtime", "console-settings"):
             self.assertIsNotNone(pattern.search(f"tests-{owner}.case"), owner)
+        for target, check in (("tests-console-allocation", "console_allocation"),
+                              ("cheryl-live-scripts-tests", "console.live_scripts"),
+                              ("cheryl-deferred-work-tests", "console.deferred_work")):
+            self.assertIn(target, build)
+            self.assertIsNotNone(pattern.fullmatch(check), check)
         consumers = [Path(command[0]).stem for command in self.commands if len(command) == 1]
         self.assertEqual(len(consumers), 8)
         self.assertIn("consumer-module-ui-tgui-native", build)
