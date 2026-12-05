@@ -97,6 +97,8 @@ class RunnerTests(unittest.TestCase):
                     self.assertEqual("tests-console-core" in builds[0], profile == "modules")
                     self.assertEqual("tests-memory-containers" in builds[0], profile != "consumer" and linkage == "shared")
                 if checks:
+                    self.assertEqual(checks[0][checks[0].index("--timeout") + 1],
+                                     "300" if configuration == "Debug" else "120")
                     pattern = re.compile(checks[0][checks[0].index("-R") + 1])
                     self.assertIsNotNone(pattern.search("consumer-worker-topology"))
                     self.assertEqual(bool(pattern.search("tests-worker-topology-composition.case")), hwloc == "ON")
