@@ -172,16 +172,17 @@ TEST(dialogue_transition, guards) {
     const D::ConditionHandler enabled = [](const auto&) { return true; };
     const auto token = choice(session.view(enabled).value(), "introduce").selection;
     const auto before = session.snapshot().value();
-    struct Failure {};
-    const auto failure = std::make_exception_ptr(Failure{});
+    struct Failure { std::shared_ptr<const int> marker; };
+    const auto marker = std::make_shared<const int>(42);
+    const auto failure = std::make_exception_ptr(Failure{marker});
     int effects = 0;
     const D::ConditionHandler test = [&](const auto&) -> bool { std::rethrow_exception(failure); };
     const D::EffectHandler apply = [&](const auto&) { ++effects; };
     try {
         static_cast<void>(session.choose_with_transition(token, test, apply));
         FAIL() << "Predicate must rethrow its original failure";
-    } catch (const Failure&) {
-        EXPECT_EQ(std::current_exception(), failure);
+    } catch (const Failure& error) {
+        EXPECT_EQ(error.marker, marker);
     }
     EXPECT_EQ(effects, 0);
     EXPECT_EQ(session.snapshot().value(), before);
@@ -193,8 +194,9 @@ TEST(dialogue_transition, effects) {
     auto session = start();
     const auto token = choice(session.view().value(), "introduce").selection;
     const auto before = session.snapshot().value();
-    struct Failure {};
-    const auto failure = std::make_exception_ptr(Failure{});
+    struct Failure { std::shared_ptr<const int> marker; };
+    const auto marker = std::make_shared<const int>(42);
+    const auto failure = std::make_exception_ptr(Failure{marker});
     bool partial = false;
     int effects = 0;
     const D::EffectHandler apply = [&](const auto&) {
@@ -205,8 +207,8 @@ TEST(dialogue_transition, effects) {
     try {
         static_cast<void>(session.choose_with_transition(token, {}, apply));
         FAIL() << "Effect must rethrow its original failure";
-    } catch (const Failure&) {
-        EXPECT_EQ(std::current_exception(), failure);
+    } catch (const Failure& error) {
+        EXPECT_EQ(error.marker, marker);
     }
     EXPECT_TRUE(partial);
     EXPECT_EQ(effects, 1);

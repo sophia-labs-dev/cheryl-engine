@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <exception>
 #include <limits>
 #include <stdexcept>
@@ -350,8 +351,8 @@ TEST(dialogue_session, guard_failure) {
             else
                 static_cast<void>(session.choose(choice(*offered, "pass").selection, fail, apply));
             FAIL() << "Predicate should throw";
-        } catch (...) {
-            EXPECT_EQ(std::current_exception(), failure);
+        } catch (const std::runtime_error& error) {
+            EXPECT_STREQ(error.what(), "predicate failure");
         }
         EXPECT_EQ(session.snapshot(), before);
         EXPECT_EQ(calls, 0);
@@ -375,8 +376,8 @@ TEST(dialogue_session, effect_failure) {
     try {
         static_cast<void>(session.choose(choice(*presented, "introduce").selection, {}, fail));
         FAIL() << "Effect should throw";
-    } catch (...) {
-        EXPECT_EQ(std::current_exception(), failure);
+    } catch (const std::runtime_error& error) {
+        EXPECT_STREQ(error.what(), "partial application mutation");
     }
     EXPECT_TRUE(flags.introduced); // No rollback of application effects is claimed.
     EXPECT_EQ(session.view().error(), D::SessionError::Faulted);
@@ -415,36 +416,45 @@ TEST(dialogue_session, reentrant) {
 
 TEST(dialogue_session, lifecycle) {
     // An active object's storage/marker must not disappear beneath its callback.
-    EXPECT_DEATH(
-        {
-            auto session = start();
-            const auto offered = session.view().value();
-            static_cast<void>(session.choose(choice(offered, "introduce").selection, {}, [&](const D::EffectKey&) {
-                auto invalid = std::move(session);
-                static_cast<void>(invalid);
-            }));
-        },
-        "terminate"
-    );
-    EXPECT_DEATH(
-        {
-            auto session = start();
-            auto replacement = start();
-            const auto offered = session.view().value();
-            static_cast<void>(session.choose(choice(offered, "introduce").selection, {}, [&](const D::EffectKey&) {
-                session = std::move(replacement);
-            }));
-        },
-        "terminate"
-    );
-    EXPECT_DEATH(
-        {
-            auto session = std::make_unique<D::Session>(start());
-            const auto offered = session->view().value();
-            static_cast<void>(session->choose(choice(offered, "introduce").selection, {}, [&](const D::EffectKey&) { session.reset(); }));
-        },
-        "terminate"
-    );
+    {
+        auto session = start();
+        const auto offered = session.view().value();
+        EXPECT_EXIT(
+            {
+                std::set_terminate([] { std::_Exit(91); });
+                static_cast<void>(session.choose(choice(offered, "introduce").selection, {}, [&](const D::EffectKey&) {
+                    auto invalid = std::move(session);
+                    static_cast<void>(invalid);
+                }));
+            },
+            ::testing::ExitedWithCode(91), ""
+        );
+    }
+    {
+        auto session = start();
+        auto replacement = start();
+        const auto offered = session.view().value();
+        EXPECT_EXIT(
+            {
+                std::set_terminate([] { std::_Exit(91); });
+                static_cast<void>(session.choose(choice(offered, "introduce").selection, {}, [&](const D::EffectKey&) {
+                    session = std::move(replacement);
+                }));
+            },
+            ::testing::ExitedWithCode(91), ""
+        );
+    }
+    {
+        auto session = std::make_unique<D::Session>(start());
+        const auto offered = session->view().value();
+        EXPECT_EXIT(
+            {
+                std::set_terminate([] { std::_Exit(91); });
+                static_cast<void>(session->choose(choice(offered, "introduce").selection, {}, [&](const D::EffectKey&) { session.reset(); }));
+            },
+            ::testing::ExitedWithCode(91), ""
+        );
+    }
 }
 
 TEST(dialogue_session, exhaustion) {
