@@ -29,7 +29,7 @@ CONFIGURATION = {
 }
 ENVIRONMENT = {
     "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64", "ImageOS": "ubuntu24",
-    "ImageVersion": "20261012.1.0", "GITHUB_REPOSITORY": "cppcooper/cheryl-engine",
+    "ImageVersion": "20261012.1.0", "GITHUB_REPOSITORY": "sophia-labs-dev/cheryl-engine",
     "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main",
     "GITHUB_RUN_ID": "12345", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_SHA": "a" * 40,
 }

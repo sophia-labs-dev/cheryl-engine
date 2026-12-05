@@ -1,7 +1,0 @@
-if(NOT TARGET Cheryl::LivingWorld)
-    message(FATAL_ERROR "Language practice requires CHERYL_BUILD_LIVING_WORLD")
-endif()
-add_library(cheryl_living_world_language ALIAS ${TARGET_LIB_MODULE_LIVING_WORLD})
-add_executable(cheryl_language_practice main.cpp)
-target_link_libraries(cheryl_language_practice PRIVATE Cheryl::LivingWorld)
-add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tests/language" "${CMAKE_CURRENT_BINARY_DIR}/language-tests")

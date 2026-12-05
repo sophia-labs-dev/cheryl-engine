@@ -14,7 +14,7 @@ permissions:
 jobs:
   docs:
     name: Documentation checks
-    if: github.event_name != 'push' || github.repository == 'cppcooper/cheryl-engine'
+    if: github.event_name != 'push' || github.repository == 'sophia-labs-dev/cheryl-engine'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
@@ -90,7 +90,7 @@ jobs:
     needs: [docs]
     if: >-
       github.event_name == 'push' &&
-      github.repository == 'cppcooper/cheryl-engine' &&
+      github.repository == 'sophia-labs-dev/cheryl-engine' &&
       github.ref == 'refs/heads/main' &&
       needs.docs.result == 'success' &&
       vars.CHERYL_DOCS_PUBLISH_STABLE == 'true'

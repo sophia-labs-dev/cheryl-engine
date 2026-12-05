@@ -26,6 +26,7 @@ def main(arguments=None):
     parser.add_argument("--vcpkg-root", type=Path, default=os.environ.get("CHERYL_CI_VCPKG_ROOT") if sys.platform == "win32" else None)
     parser.add_argument("--vcpkg-installed-dir", type=Path, default=os.environ.get("CHERYL_CI_VCPKG_INSTALLED_DIR") if sys.platform == "win32" else None)
     parser.add_argument("--sdk", action="store_true")
+    parser.add_argument("--modules-source", type=Path)
     args = parser.parse_args(arguments)
     if args.jobs < 1:
         parser.error("--jobs must be positive")
@@ -45,7 +46,7 @@ def main(arguments=None):
                  f"-DCMAKE_BUILD_TYPE={args.build_type}", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
                  f"-DCHERYL_BUILD_TESTS={flag(testing)}", "-DCHERYL_BUILD_ALL_TESTS=OFF",
                  f"-DCHERYL_BUILD_ACCEPTANCE_TESTS={flag(testing)}", "-DCHERYL_BUILD_CONSUMER_TESTS=ON",
-                 "-DCHERYL_BUILD_DEBUG_TERMINAL_LINUX=OFF", f"-DCHERYL_BUILD_DEMO={flag(modules)}",
+                 "-DCHERYL_BUILD_DEBUG_TERMINAL_LINUX=OFF", "-DCHERYL_BUILD_DEMO=OFF",
                  f"-DCHERYL_BUILD_FIRST_GAME={flag(modules)}",
                  f"-DCHERYL_BUILD_NATIVE_GLFW={flag(modules)}", f"-DCHERYL_BUILD_OPENGL={flag(modules)}",
                  "-DCHERYL_BUILD_STARTUP=ON", f"-DCHERYL_STARTUP_OPENGL={flag(modules)}",
@@ -58,6 +59,8 @@ def main(arguments=None):
                  f"-DCHERYL_BUILD_SHARED_LIBS={flag(args.linkage == 'shared')}",
                  f"-DCHERYL_BUILD_SDK={flag(args.sdk)}", "-DCHERYL_BUILD_DOCS=OFF",
                  "-DCMAKE_INSTALL_LIBDIR=lib"]
+    if args.modules_source:
+        configure.append(f"-DCHERYL_MODULES_SOURCE_DIR={args.modules_source.resolve()}")
     if modules and sys.platform == "win32":
         configure.append(f"-DPython_EXECUTABLE:FILEPATH={Path(sys.executable).resolve().as_posix()}")
     if sys.platform == "win32" and environment.get("CMAKE_CXX_COMPILER_LAUNCHER") == "ccache":
@@ -90,7 +93,7 @@ def main(arguments=None):
     if modules:
         owners = ("native-glfw", "opengl", "ui-tgui", "ui-rmlui", "audio-miniaudio")
         module_suites = [f"tests-{owner}" for owner in owners] + ["tests-ui-coexist"]
-        targets += module_suites + [f"consumer-module-{owner}" for owner in owners] + ["demo", "first-game"]
+        targets += module_suites + [f"consumer-module-{owner}" for owner in owners] + ["first-game"]
         targets.append("consumer-module-ui-tgui-native")
         suites += module_suites
         consumers += [f"cheryl-{owner}-consumer" for owner in owners]

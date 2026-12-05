@@ -112,7 +112,7 @@ class FakeApi:
             self.tag = {"ref": body["ref"], "object": {"type": "commit", "sha": body["sha"]}}
             return copy.deepcopy(self.tag)
         if method == "POST" and path == "/releases":
-            self.release = {"id": 20, **body, "upload_url": "https://uploads.github.com/repos/cppcooper/cheryl-engine/releases/20/assets{?name,label}"}
+            self.release = {"id": 20, **body, "upload_url": "https://uploads.github.com/repos/sophia-labs-dev/cheryl-engine/releases/20/assets{?name,label}"}
             return copy.deepcopy(self.release)
         if method == "PATCH" and path == "/releases/20":
             self.release.update(body)

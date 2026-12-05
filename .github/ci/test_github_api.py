@@ -13,7 +13,7 @@ from github_api import GitHubApi, GitHubError
 class ApiTests(unittest.TestCase):
     def setUp(self):
         self.token = "ghs_123_" + "a" * 250 + "." + "b" * 250 + ".signature"
-        self.api = GitHubApi("cppcooper/cheryl-engine", self.token)
+        self.api = GitHubApi("sophia-labs-dev/cheryl-engine", self.token)
         self.api.opener = MagicMock()
 
     def respond(self, contents=b'{}'):
@@ -24,7 +24,7 @@ class ApiTests(unittest.TestCase):
         self.api.request("POST", "/releases", {"tag_name": "v4.0.0"})
         request = self.api.opener.open.call_args.args[0]
         self.assertEqual(request.get_header("Authorization"), "Bearer " + self.token)
-        self.assertEqual(request.full_url, "https://api.github.com/repos/cppcooper/cheryl-engine/releases")
+        self.assertEqual(request.full_url, "https://api.github.com/repos/sophia-labs-dev/cheryl-engine/releases")
         self.assertIn(b'v4.0.0', request.data)
 
     def test_pull_schema(self):
@@ -63,15 +63,15 @@ class ApiTests(unittest.TestCase):
             path = Path(temporary) / "SHA256SUMS"
             path.write_bytes(b"checked")
             self.respond(b'{"id": 1}')
-            self.assertEqual(self.api.upload("https://uploads.github.com/repos/cppcooper/cheryl-engine/releases/3/assets{?name,label}", path), {"id": 1})
+            self.assertEqual(self.api.upload("https://uploads.github.com/repos/sophia-labs-dev/cheryl-engine/releases/3/assets{?name,label}", path), {"id": 1})
             request = self.api.opener.open.call_args.args[0]
             self.assertEqual(request.get_header("Content-length"), "7")
             self.assertTrue(request.full_url.endswith("?name=SHA256SUMS"))
 
     def test_upload_scope(self):
-        for url in ("http://uploads.github.com/repos/cppcooper/cheryl-engine/releases/3/assets",
+        for url in ("http://uploads.github.com/repos/sophia-labs-dev/cheryl-engine/releases/3/assets",
                     "https://uploads.github.com/repos/another/repo/releases/3/assets",
-                    "https://example.com/repos/cppcooper/cheryl-engine/releases/3/assets"):
+                    "https://example.com/repos/sophia-labs-dev/cheryl-engine/releases/3/assets"):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 self.api.upload(url, "/unused")
         self.api.opener.open.assert_not_called()

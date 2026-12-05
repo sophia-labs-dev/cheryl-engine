@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
-REPOSITORY = "cppcooper/cheryl-engine"
+REPOSITORY = "sophia-labs-dev/cheryl-engine"
 API_ROOT = f"https://api.github.com/repos/{REPOSITORY}"
 
 

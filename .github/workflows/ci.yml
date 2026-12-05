@@ -489,7 +489,7 @@ jobs:
 
   release:
     name: Publish accepted release
-    if: github.event_name == 'push' && github.repository == 'cppcooper/cheryl-engine' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.repository == 'sophia-labs-dev/cheryl-engine' && github.ref == 'refs/heads/main'
     needs: [sdk]
     runs-on: ubuntu-24.04
     timeout-minutes: 20

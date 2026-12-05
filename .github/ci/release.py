@@ -19,7 +19,7 @@ import time
 import zipfile
 
 
-REPOSITORY = "cppcooper/cheryl-engine"
+REPOSITORY = "sophia-labs-dev/cheryl-engine"
 ROOT = Path(__file__).resolve().parents[2]
 REVISION = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")

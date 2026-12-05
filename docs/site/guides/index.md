@@ -19,6 +19,7 @@ Audio <../audio/index>
 Runtime and concurrency <../runtime/index>
 Memory, state and utilities <../utilities/index>
 Logging and diagnostics <../diagnostics/index>
+Magic language <magic-language>
 ```
 
 Use [Engine Systems](../engine-systems/index.md) to choose a system or public type.

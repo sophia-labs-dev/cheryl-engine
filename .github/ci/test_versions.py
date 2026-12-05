@@ -266,6 +266,10 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(versions.affected_components({"projects/engine/tests/unit/src/test.cpp", "docs/site/runtime/logging.md",
                                                        "docs/site/modules/rmlui.md", ".github/workflows/ci.yml"}), set())
         self.assertEqual(versions.affected_components({"projects/apps/first-game/src/first-game.cpp"}), set())
+        modules = versions.affected_components({"projects/modules"})
+        self.assertIn("VERSION_PROJECT_MODULE_STARTUP", modules)
+        self.assertIn("VERSION_PROJECT_MODULE_UI_RMLUI", modules)
+        self.assertNotIn(versions.ENGINE, modules)
 
     def test_release_target(self):
         for current, stable, expected in (("4.0.9", "4.0.0", "4.1.0"), ("4.3.2", "4.0.0", "4.3.0"),

@@ -1,5 +1,0 @@
-add_executable(cheryl_language_tests language_tests.cpp)
-target_include_directories(cheryl_language_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../language")
-target_link_libraries(cheryl_language_tests PRIVATE Cheryl::LivingWorld)
-add_test(NAME living_world_language COMMAND cheryl_language_tests)
-set_tests_properties(living_world_language PROPERTIES TIMEOUT 30 LABELS "living-world;language")

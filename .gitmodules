@@ -43,3 +43,6 @@
 [submodule "assets"]
 	path = assets
 	url = https://github.com/cppcooper/assets.git
+[submodule "engine-modules"]
+	path = projects/modules
+	url = https://github.com/sophia-labs-dev/engine-modules.git

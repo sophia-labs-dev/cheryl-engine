@@ -423,6 +423,23 @@ class ConfigureMatrixTests(unittest.TestCase):
 
 
 class PackageTests(unittest.TestCase):
+    def test_rejects_licensed_components(self):
+        for name in ("generation", "magic", "storytelling", "living_world"):
+            with self.subTest(component=name):
+                metadata = {**self.metadata, "component_versions": {**self.metadata["component_versions"], name: "4.1.0"}}
+                with self.assertRaisesRegex(ValueError, "licensed components"):
+                    package.check_contents(self.stage, metadata)
+
+    def test_rejects_undeclared_licensed_files(self):
+        for name in ("include/cheryl/magic.h", "include/cheryl/generation/cave.h", "lib/libcheryl-storytelling.so"):
+            with self.subTest(file=name):
+                path = self.stage / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("licensed")
+                with self.assertRaisesRegex(ValueError, "licensed (headers|library)"):
+                    package.check_contents(self.stage, self.metadata)
+                path.unlink()
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

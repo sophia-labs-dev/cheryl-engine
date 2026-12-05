@@ -115,6 +115,16 @@ def check_contents(stage, metadata=None):
     if (not isinstance(metadata, dict) or metadata.get("linkage") not in {"static", "shared"}
             or not isinstance(metadata.get("component_versions"), dict) or not metadata["component_versions"].get("engine")):
         raise ValueError("SDK metadata must declare linkage and the Engine component version")
+    licensed = {"generation", "magic", "storytelling", "living_world", "living_world_console", "living_world_sites"}
+    if licensed.intersection(metadata.get("component_versions", {})) or any(
+            metadata.get("features", {}).get(name) == "ON" for name in licensed):
+        raise ValueError("A public SDK must not contain licensed components")
+    for name in ("generation", "magic", "storytelling", "living-world"):
+        if any((stage / "include/cheryl" / path).exists() for path in (name, name + ".h")):
+            raise ValueError(f"A public SDK contains licensed headers: {name}")
+        if any(path.is_file() and "cheryl-" + name in path.name for directory in ("lib", "bin")
+               for path in (stage / directory).glob("*")):
+            raise ValueError(f"A public SDK contains a licensed library: {name}")
     for path in stage.rglob("*"):
         if path.suffix.lower() in (".c", ".cc", ".cpp", ".cxx", ".m", ".mm", ".exe"):
             raise ValueError(f"SDK must not include application or implementation files: {path}")

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'cppcooper/cheryl-engine'
+    if: github.repository == 'sophia-labs-dev/cheryl-engine'
     runs-on: windows-2025
     timeout-minutes: 20
     cache-mode: write

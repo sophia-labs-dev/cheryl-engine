@@ -10,7 +10,7 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[2]
-REPOSITORY = "cppcooper/cheryl-engine"
+REPOSITORY = "sophia-labs-dev/cheryl-engine"
 VERSION_FILE = "cmake/CherylVersions.cmake"
 STATE_FILE = ".github/ci/version-state.json"
 OWNED_FILES = {VERSION_FILE, STATE_FILE}
@@ -102,6 +102,9 @@ def affected_components(paths):
     for path in paths:
         if path in OWNED_FILES or path.endswith((".md", ".rst")) or "/tests/" in path or "/docs/" in path:
             continue
+        if path == "projects/modules":
+            affected.update(component for component in COMPONENT_PATHS.values() if component.startswith("VERSION_PROJECT_MODULE_"))
+            affected.update({"VERSION_PROJECT_MODULE_STARTUP", "VERSION_PROJECT_MODULE_WORKERS", "VERSION_PROJECT_MODULE_CONSOLE"})
         for prefix, component in COMPONENT_PATHS.items():
             if path.startswith(prefix):
                 affected.add(component)

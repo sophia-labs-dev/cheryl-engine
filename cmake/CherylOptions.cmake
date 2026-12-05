@@ -229,15 +229,6 @@ function(cheryl_configure_root_options)
     cheryl_option(CHERYL_BUILD_CONSOLE
             "Build the complete graphical developer console, script jobs, and reports" ON
             REQUIRES CHERYL_BUILD_UI_RMLUI)
-    cheryl_option(CHERYL_BUILD_GENERATION
-            "Build procedural map, climate, and background weather generation" ON)
-    cheryl_option(CHERYL_BUILD_MAGIC
-            "Build the Magic compiler, runtime, learning, and reference host" ON)
-    cheryl_option(CHERYL_BUILD_STORYTELLING
-            "Build encounter, continuation, language, and playable story services" ON)
-    cheryl_option(CHERYL_BUILD_LIVING_WORLD
-            "Build the joined world host, recovery, and selected Console adapters" ON
-            REQUIRES CHERYL_BUILD_MAGIC)
     cheryl_option(CHERYL_BUILD_TESTS
             "Build Cheryl's tests and acceptance tools" OFF)
     cheryl_option(CHERYL_DEMO_CONSOLE

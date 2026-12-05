@@ -84,7 +84,8 @@ namespace Independent {
             require(field && output && scope, "Embedded View controls are missing");
             require(scope->GetInnerRML().find("&lt;owner-thread&gt;") != Rml::String::npos,
                 "View did not escape the host scope");
-            require(!routing.handle_input(input.emit({Input::key(CE::Input::KeyboardKey::GraveAccent)})->records),
+            require(!routing.handle_input(input.emit({Input::key(CE::Input::KeyboardKey::GraveAccent),
+                Input::key(CE::Input::KeyboardKey::GraveAccent, CE::Input::Events::ButtonPhase::Release)})->records),
                 "Default opening admitted same-batch gameplay");
             session.update_time(0);
             require(view.visible() && session.owns_keyboard_focus(), "View did not acquire routed keyboard focus");
@@ -106,7 +107,8 @@ namespace Independent {
                 rendered.find("effective: 6") != Rml::String::npos, "View did not present the retained command result");
             const auto activity = view.activity();
             require(!routing.handle_input(input.emit({Input::key(CE::Input::KeyboardKey::GraveAccent,
-                CE::Input::Events::ButtonPhase::Press, CE::Input::Modifiers::Shift)})->records),
+                CE::Input::Events::ButtonPhase::Press, CE::Input::Modifiers::Shift),
+                Input::key(CE::Input::KeyboardKey::GraveAccent, CE::Input::Events::ButtonPhase::Release)})->records),
                 "Shift closing admitted gameplay");
             require(!view.visible() && !session.owns_keyboard_focus() && view.activity() > activity,
                 "Hiding the View did not release focus");
@@ -137,19 +139,22 @@ namespace Independent {
             routing.retire();
         }
         {
-            Core::Presentation::View view(session, model);
+            Core::Presentation::Model override_model(host);
+            Core::Presentation::View view(session, override_model);
             Core::Presentation::Input routing(session, view, {CE::Input::KeyboardKey::F10});
             require(routing.handle_input(input.emit({Input::key(CE::Input::KeyboardKey::GraveAccent),
                 Input::key(CE::Input::KeyboardKey::GraveAccent, CE::Input::Events::ButtonPhase::Release)})->records),
                 "Override retained the default binding");
             require(!routing.handle_input(input.emit({Input::key(CE::Input::KeyboardKey::W),
                 CE::Input::Events::Pointer{10, 10}, Input::key(CE::Input::KeyboardKey::F10),
-                CE::Input::Events::Pointer{20, 20}, Input::key(CE::Input::KeyboardKey::A)})->records),
+                CE::Input::Events::Pointer{20, 20}, Input::key(CE::Input::KeyboardKey::A),
+                Input::key(CE::Input::KeyboardKey::F10, CE::Input::Events::ButtonPhase::Release)})->records),
                 "Override transition leaked earlier or later gameplay");
             require(view.visible(), "Override did not open the ordinary View");
             require(!routing.handle_input(input.emit({Input::key(CE::Input::KeyboardKey::F10),
                 Input::key(CE::Input::KeyboardKey::W, CE::Input::Events::ButtonPhase::Release),
-                Input::key(CE::Input::KeyboardKey::A, CE::Input::Events::ButtonPhase::Release)})->records),
+                Input::key(CE::Input::KeyboardKey::A, CE::Input::Events::ButtonPhase::Release),
+                Input::key(CE::Input::KeyboardKey::F10, CE::Input::Events::ButtonPhase::Release)})->records),
                 "Stale held release admitted gameplay");
             require(routing.handle_input(input.emit({Input::key(CE::Input::KeyboardKey::W),
                 Input::key(CE::Input::KeyboardKey::W, CE::Input::Events::ButtonPhase::Release)})->records),
@@ -157,7 +162,8 @@ namespace Independent {
             routing.retire();
         }
         {
-            Core::Presentation::View view(session, model);
+            Core::Presentation::Model disabled_model(host);
+            Core::Presentation::View view(session, disabled_model);
             Core::Presentation::Input routing(session, view, {std::nullopt});
             require(routing.handle_input(input.emit({Input::key(CE::Input::KeyboardKey::GraveAccent)})->records)
                 && !view.visible(), "Disabled toggle opened the View");
