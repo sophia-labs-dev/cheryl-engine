@@ -16,6 +16,11 @@ ROOT = Path(__file__).resolve().parents[2]
 WINDOWS_TRIPLET = "x64-windows"
 LINUX_TRIPLET = "x64-linux-dynamic"
 PREPARED_STATE = ".cheryl-prepared-vcpkg.json"
+CACHE_REPOSITORIES = {
+    "sophia-labs-dev/cheryl-engine",
+    "sophia-labs-dev/engine-modules",
+    "sophia-labs-dev/licensed-modules",
+}
 
 
 def windows_features(profile):
@@ -31,7 +36,7 @@ def dependency_scope(*, environment=None):
     branch = environment.get("GITHUB_BASE_REF") if event == "pull_request" else {
         "refs/heads/main": "main", "refs/heads/develop": "develop"
     }.get(ref)
-    writer = (environment.get("GITHUB_REPOSITORY") == "sophia-labs-dev/cheryl-engine"
+    writer = (environment.get("GITHUB_REPOSITORY") in CACHE_REPOSITORIES
               and ref in {"refs/heads/main", "refs/heads/develop"}
               and event in {"push", "workflow_dispatch"})
     return {"dependency-role": "develop" if branch == "develop" else "main",
@@ -62,7 +67,7 @@ def environment_metadata(profile, *, environment=None, configuration=None):
         raise ValueError("Runner image identities must be strings")
     identity = digest(json.dumps({"configuration": configuration, "image": image},
                                  sort_keys=True, separators=(",", ":")).encode())
-    writer = (environment.get("GITHUB_REPOSITORY") == "sophia-labs-dev/cheryl-engine"
+    writer = (environment.get("GITHUB_REPOSITORY") in CACHE_REPOSITORIES
               and environment.get("GITHUB_REF") == "refs/heads/main"
               and environment.get("GITHUB_EVENT_NAME") in {"push", "workflow_dispatch"})
     return {"environment-prefix": f"actions-env-cache-v{revision}-{'-'.join(runner)}-{profile}-{identity}",

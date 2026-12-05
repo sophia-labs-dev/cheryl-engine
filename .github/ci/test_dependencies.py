@@ -170,8 +170,11 @@ class WriterTests(unittest.TestCase):
             "headless", environment={**ENVIRONMENT, **changes}, configuration=CONFIGURATION)["environment-cache-writer"]
 
     def test_main(self):
-        self.assertEqual(self.writer(), "true")
-        self.assertEqual(self.writer(GITHUB_EVENT_NAME="workflow_dispatch"), "true")
+        for repository in ("sophia-labs-dev/cheryl-engine", "sophia-labs-dev/engine-modules",
+                           "sophia-labs-dev/licensed-modules"):
+            for event in ("push", "workflow_dispatch"):
+                with self.subTest(repository=repository, event=event):
+                    self.assertEqual(self.writer(GITHUB_REPOSITORY=repository, GITHUB_EVENT_NAME=event), "true")
 
     def test_other_refs(self):
         for ref in ("refs/heads/develop", "refs/heads/feature", "refs/pull/3/merge", "refs/tags/main", "main"):
@@ -194,12 +197,15 @@ class DependencyScopeTests(unittest.TestCase):
         return dependencies.dependency_scope(environment={**ENVIRONMENT, **changes})
 
     def test_branch_writers(self):
-        for branch in ("main", "develop"):
-            for event in ("push", "workflow_dispatch"):
-                with self.subTest(branch=branch, event=event):
-                    result = self.scope(GITHUB_REF=f"refs/heads/{branch}", GITHUB_EVENT_NAME=event)
-                    self.assertEqual(result["dependency-role"], branch)
-                    self.assertEqual(result["dependency-cache-writer"], "true")
+        for repository in ("sophia-labs-dev/cheryl-engine", "sophia-labs-dev/engine-modules",
+                           "sophia-labs-dev/licensed-modules"):
+            for branch in ("main", "develop"):
+                for event in ("push", "workflow_dispatch"):
+                    with self.subTest(repository=repository, branch=branch, event=event):
+                        result = self.scope(GITHUB_REPOSITORY=repository, GITHUB_REF=f"refs/heads/{branch}",
+                                            GITHUB_EVENT_NAME=event)
+                        self.assertEqual(result["dependency-role"], branch)
+                        self.assertEqual(result["dependency-cache-writer"], "true")
 
     def test_pull_base(self):
         for base in ("main", "develop"):
