@@ -32,10 +32,9 @@ add_executable(tutorial-game
     src/ui-controller.h
     src/hud.h)
 target_compile_features(tutorial-game PRIVATE cxx_std_23)
-target_compile_definitions(tutorial-game PRIVATE
-    CHERYL_TUTORIAL_GAME_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 target_link_libraries(tutorial-game PRIVATE
     Cheryl::Startup Cheryl::NativeGLFW Cheryl::OpenGL Cheryl::UI::TGUI)
+cheryl_install_game(TARGET tutorial-game ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets" COMPONENT Game)
 if(DEFINED CHERYL_BUILD_ROOT)
     set_target_properties(tutorial-game PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CHERYL_BUILD_ROOT}")
 endif()
@@ -50,4 +49,15 @@ if(CHERYL_BUILD_TESTS AND TARGET "${TARGET_TEST_ALL_TESTS}")
     cheryl_add_test_suite(tests-tutorial-game
         SOURCES tests/gameplay.cpp
         LIBRARIES Cheryl::Engine)
+endif()
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    if(NOT DEFINED CPACK_PACKAGE_NAME)
+        set(CPACK_PACKAGE_NAME tutorial-game)
+    endif()
+    if(NOT DEFINED CPACK_PACKAGE_VERSION)
+        set(CPACK_PACKAGE_VERSION 1.0.0)
+    endif()
+    set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${PROJECT_NAME};Game;/")
+    include(CPack)
 endif()

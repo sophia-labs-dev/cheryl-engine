@@ -5,6 +5,8 @@
 #include <core/diagnostics.h>
 #include <atomic>
 
+#include <cstddef>
+#include <deque>
 #include <functional>
 #include <future>
 #include <memory>
@@ -12,7 +14,6 @@
 #include <thread>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace CE::Runtime {
     class GameRuntime;
@@ -32,7 +33,7 @@ namespace CE::Runtime {
         using Task = std::packaged_task<void(Context&)>;
         struct State {
             mutable std::mutex mutex;
-            std::vector<Task> pending;
+            std::deque<Task> pending;
             std::function<void()> wake;
             std::thread::id owner;
             bool accepting = false;
@@ -107,6 +108,8 @@ namespace CE::Runtime {
         CE_API static void require_owner(const State& state);
         CE_API void open(std::function<void()> wake);
         CE_API void drain(Context& engine);
+        // A callback runs to completion; the limit only yields between requests.
+        CE_API void drain(Context& engine, std::size_t maximum_tasks);
         CE_API void close();
         CE_API void invalidate();
     };

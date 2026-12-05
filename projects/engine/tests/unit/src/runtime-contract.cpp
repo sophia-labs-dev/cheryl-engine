@@ -15,9 +15,11 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <future>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <thread>
@@ -42,6 +44,7 @@ namespace {
         bool pending_on_shutdown = false;
         bool fail_viewport = false;
         int presentations = 0;
+        int polls = 0;
         int initializations = 0;
         int shutdowns = 0;
         int game_initializations = 0;
@@ -108,6 +111,8 @@ namespace {
         CE::Input::Actions::Bindings bindings_;
 
     public:
+        std::function<void(CE::Input::Actions::Bindings&)> on_poll;
+        std::size_t records_per_poll = 0;
         explicit ContractInput(Observations& observations)
         : observations_(observations) {}
         void initialize(CE::Platform::Window& window) override {
@@ -117,11 +122,23 @@ namespace {
         }
         void deinitialize() override {
             observations_.attached = nullptr;
-            if (observations_.sample_gamepad)
+            if (observations_.sample_gamepad || records_per_poll)
                 discard_captured_input();
         }
         void poll() override {
-            bindings_.on_button({keyboard_id(), 65}, true);
+            ++observations_.polls;
+            if (records_per_poll)
+                begin_input_poll();
+            if (on_poll)
+                on_poll(bindings_);
+            else
+                bindings_.on_button({keyboard_id(), 65}, true);
+            if (records_per_poll) {
+                for (std::size_t i = 0; i < records_per_poll; ++i)
+                    capture_buffer().record(mouse_id(), CE::Input::DeviceKind::Mouse, CE::Input::Events::Pointer{double(i), double(i)});
+                static_cast<void>(publish_input());
+                return;
+            }
             if (observations_.sample_gamepad) {
                 stage_gamepad_availability(gamepad_id(), true);
                 static_cast<void>(publish_input());
@@ -133,6 +150,9 @@ namespace {
         CE::Input::DeviceId keyboard_id() const override { return 1; }
         CE::Input::DeviceId mouse_id() const override { return 2; }
         CE::Input::DeviceId gamepad_id() const override { return 3; }
+        bool supports(CE::Input::Capture::Channel channel) const override {
+            return channel == CE::Input::Capture::Channel::State || records_per_poll != 0;
+        }
     };
 
     class ContractSurface final : public CE::Rendering::PresentationSurface {
@@ -154,6 +174,8 @@ namespace {
         std::unique_ptr<CE::Rendering::GraphicsDomainOwner> domain_;
 
     public:
+        std::function<void(const CE::Rendering::Frame&)> on_render;
+        std::function<void()> on_clear;
         explicit ContractRenderer(Observations& observations)
         : observations_(observations) {
             if (observations.observe_graphics)
@@ -185,8 +207,13 @@ namespace {
         void render(const CE::Rendering::Frame& frame) override {
             EXPECT_EQ(frame.passes().size(), 1u);
             ++observations_.renders;
+            if (on_render)
+                on_render(frame);
         }
-        void clear() override {}
+        void clear() override {
+            if (on_clear)
+                on_clear();
+        }
         void set_viewport(CE::Platform::FramebufferSize size) override {
             ++observations_.viewport_calls;
             if (observations_.fail_viewport)
@@ -389,6 +416,236 @@ TEST(frame_pacing, runtime_validation) {
         );
     EXPECT_EQ(observations.initializations, 0);
     EXPECT_EQ(game.simulation_inits, 0);
+}
+
+TEST(runtime_settings, validation) {
+    using namespace CE::Runtime;
+    Observations observations;
+    Context engine(
+        std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+        std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+        std::make_unique<ContractInput>(observations)
+    );
+    LifecycleGame game;
+    GameRuntime runtime(engine, game);
+    const auto settings = runtime.settings();
+    const auto initial = settings.snapshot();
+    EXPECT_FALSE(initial.closed);
+    EXPECT_FALSE(initial.frame_pacing.enabled);
+    EXPECT_DOUBLE_EQ(initial.frame_pacing.target_fps, 60);
+    EXPECT_EQ(initial.timing.mode, Simulation::Mode::Variable);
+    EXPECT_EQ(initial.frame_pacing_revision, 0u);
+    EXPECT_EQ(initial.timing_revision, 0u);
+
+    settings.set_frame_pacing({true, 144});
+    auto timing = initial.timing;
+    timing.mode = Simulation::Mode::Fixed;
+    timing.fixed_step = std::chrono::milliseconds{4};
+    settings.set_timing(timing);
+    const auto accepted = runtime.settings().snapshot();
+    EXPECT_TRUE(accepted.frame_pacing.enabled);
+    EXPECT_DOUBLE_EQ(accepted.frame_pacing.target_fps, 144);
+    EXPECT_EQ(accepted.timing.mode, Simulation::Mode::Fixed);
+    EXPECT_EQ(accepted.timing.fixed_step, std::chrono::milliseconds{4});
+    EXPECT_EQ(accepted.frame_pacing_revision, 1u);
+    EXPECT_EQ(accepted.timing_revision, 1u);
+    settings.set_frame_pacing(accepted.frame_pacing);
+    settings.set_timing(accepted.timing);
+    EXPECT_EQ(settings.snapshot().frame_pacing_revision, accepted.frame_pacing_revision);
+    EXPECT_EQ(settings.snapshot().timing_revision, accepted.timing_revision);
+
+    for (const auto fps : {0.0, -1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+        EXPECT_THROW(settings.set_frame_pacing({false, fps}), CE::Exceptions::invalid_args);
+    timing.fixed_step = Simulation::Clock::duration::zero();
+    EXPECT_THROW(settings.set_timing(timing), CE::Exceptions::invalid_args);
+    timing = accepted.timing;
+    timing.max_fixed_updates = 0;
+    EXPECT_THROW(settings.set_timing(timing), CE::Exceptions::invalid_args);
+    const auto rejected = settings.snapshot();
+    EXPECT_EQ(rejected.frame_pacing.enabled, accepted.frame_pacing.enabled);
+    EXPECT_DOUBLE_EQ(rejected.frame_pacing.target_fps, accepted.frame_pacing.target_fps);
+    EXPECT_EQ(rejected.timing.fixed_step, accepted.timing.fixed_step);
+    EXPECT_EQ(rejected.timing.max_fixed_updates, accepted.timing.max_fixed_updates);
+    EXPECT_EQ(rejected.frame_pacing_revision, accepted.frame_pacing_revision);
+    EXPECT_EQ(rejected.timing_revision, accepted.timing_revision);
+
+    GameRuntime configured(engine, game, RunMode::Sequential, {}, accepted.timing, accepted.frame_pacing);
+    const auto configured_settings = configured.settings().snapshot();
+    EXPECT_EQ(configured_settings.timing.fixed_step, accepted.timing.fixed_step);
+    EXPECT_EQ(configured_settings.timing.mode, accepted.timing.mode);
+    EXPECT_EQ(configured_settings.frame_pacing.enabled, accepted.frame_pacing.enabled);
+    EXPECT_DOUBLE_EQ(configured_settings.frame_pacing.target_fps, accepted.frame_pacing.target_fps);
+    EXPECT_EQ(configured_settings.frame_pacing_revision, 0u);
+    EXPECT_EQ(configured_settings.timing_revision, 0u);
+}
+
+TEST(runtime_settings, retained) {
+    using namespace CE::Runtime;
+    Observations observations;
+    Context engine(
+        std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+        std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+        std::make_unique<ContractInput>(observations)
+    );
+    LifecycleGame game;
+    std::optional<RuntimeSettings> retained;
+    {
+        GameRuntime runtime(engine, game);
+        retained = runtime.settings();
+        retained->set_frame_pacing({true, 120});
+    }
+    const auto final = retained->snapshot();
+    EXPECT_TRUE(final.closed);
+    EXPECT_TRUE(final.frame_pacing.enabled);
+    EXPECT_DOUBLE_EQ(final.frame_pacing.target_fps, 120);
+    EXPECT_EQ(final.frame_pacing_revision, 1u);
+    EXPECT_THROW(retained->set_frame_pacing({false, 60}), CE::Exceptions::failed_operation);
+    EXPECT_THROW(retained->set_timing({}), CE::Exceptions::failed_operation);
+    EXPECT_EQ(retained->snapshot().frame_pacing_revision, final.frame_pacing_revision);
+    EXPECT_EQ(retained->snapshot().timing_revision, final.timing_revision);
+}
+
+TEST(runtime_settings, publish) {
+    using namespace CE::Runtime;
+    Observations observations;
+    Context engine(
+        std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+        std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+        std::make_unique<ContractInput>(observations)
+    );
+    LifecycleGame game;
+    GameRuntime runtime(engine, game);
+    const auto settings = runtime.settings();
+    std::thread frame_producer([settings] {
+        for (int i = 1; i <= 32; ++i)
+            settings.set_frame_pacing({true, static_cast<double>(i)});
+    });
+    std::thread timing_producer([settings] {
+        auto timing = settings.snapshot().timing;
+        for (int i = 1; i <= 32; ++i) {
+            timing.fixed_step = std::chrono::milliseconds{i};
+            settings.set_timing(timing);
+        }
+    });
+    frame_producer.join();
+    timing_producer.join();
+    const auto final = settings.snapshot();
+    EXPECT_EQ(final.frame_pacing_revision, 32u);
+    EXPECT_EQ(final.timing_revision, 32u);
+    EXPECT_DOUBLE_EQ(final.frame_pacing.target_fps, 32);
+    EXPECT_EQ(final.timing.fixed_step, std::chrono::milliseconds{32});
+}
+
+TEST(runtime_settings, session_close) {
+    using namespace CE::Runtime;
+    for (const auto mode : {RunMode::Sequential, RunMode::Concurrent}) {
+        for (const int failure : {0, 1, 2}) {
+            SCOPED_TRACE(mode == RunMode::Sequential ? "sequential" : "concurrent");
+            SCOPED_TRACE(failure);
+            Observations observations;
+            Context engine(
+                std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+                std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+                std::make_unique<ContractInput>(observations)
+            );
+            LifecycleGame game;
+            game.fail_init = failure == 1;
+            game.fail_update = failure == 2;
+            GameRuntime runtime(engine, game, mode);
+            const auto settings = runtime.settings();
+            const auto check_closed = [&] {
+                EXPECT_TRUE(settings.snapshot().closed);
+                EXPECT_THROW(settings.set_frame_pacing({true, 60}), CE::Exceptions::failed_operation);
+                EXPECT_THROW(settings.set_timing({}), CE::Exceptions::failed_operation);
+            };
+            game.on_simulation_deinit = check_closed;
+            game.on_deinit = check_closed;
+            if (failure != 0)
+                EXPECT_THROW(runtime.run(), std::runtime_error);
+            else
+                EXPECT_NO_THROW(runtime.run());
+            EXPECT_EQ(game.simulation_deinits, game.fail_init ? 0 : 1);
+            EXPECT_TRUE(settings.snapshot().closed);
+            EXPECT_THROW(settings.set_frame_pacing({true, 60}), CE::Exceptions::failed_operation);
+            EXPECT_THROW(settings.set_timing({}), CE::Exceptions::failed_operation);
+        }
+    }
+}
+
+TEST(runtime_settings, live_timing) {
+    using namespace CE::Runtime;
+    for (const auto mode : {RunMode::Sequential, RunMode::Concurrent}) {
+        SCOPED_TRACE(mode == RunMode::Sequential ? "sequential" : "concurrent");
+        Observations observations;
+        Context engine(
+            std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+            std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+            std::make_unique<ContractInput>(observations)
+        );
+        LifecycleGame game;
+        Simulation::TimingOptions timing;
+        timing.mode = Simulation::Mode::Fixed;
+        timing.fixed_step = std::chrono::hours{1};
+        GameRuntime runtime(engine, game, mode, {}, timing);
+        const auto settings = runtime.settings();
+        ServiceAttachment maintenance;
+        ServiceAttachment steps;
+        int ready_passes = 0;
+        std::vector<double> deltas;
+        game.on_init = [&] {
+            maintenance = engine.services().on_maintenance([&](const auto& pass) {
+                if (pass.reason == MaintenanceReason::Running && runtime.lifecycle().snapshot().stage == RuntimeStage::Ready &&
+                    ++ready_passes == 4) {
+                    auto next = settings.snapshot().timing;
+                    next.fixed_step = std::chrono::milliseconds{3};
+                    settings.set_timing(next);
+                }
+            });
+        };
+        game.on_simulation_init = [&] {
+            steps = engine.services().on_step([&](const auto& step) {
+                EXPECT_EQ(step.kind, Simulation::UpdateKind::Fixed);
+                deltas.push_back(step.delta_seconds);
+            });
+        };
+        runtime.run();
+        EXPECT_GE(ready_passes, 4);
+        EXPECT_EQ(game.updates, 1);
+        ASSERT_EQ(deltas.size(), 1u);
+        EXPECT_DOUBLE_EQ(deltas.front(), 0.003);
+        EXPECT_EQ(settings.snapshot().timing_revision, 1u);
+    }
+}
+
+TEST(runtime_settings, live_pacing) {
+    using namespace CE::Runtime;
+    for (const auto mode : {RunMode::Sequential, RunMode::Concurrent}) {
+        SCOPED_TRACE(mode == RunMode::Sequential ? "sequential" : "concurrent");
+        Observations observations;
+        auto surface = std::make_unique<ContractSurface>(observations);
+        auto* output = surface.get();
+        Context engine(
+            std::make_unique<ContractDisplay>(), std::move(surface), std::make_unique<ContractRenderer>(observations),
+            std::make_unique<ContractResources>(), std::make_unique<ContractInput>(observations)
+        );
+        LifecycleGame game;
+        game.stop_after_update = false;
+        Simulation::TimingOptions timing;
+        timing.variable_interval = std::chrono::milliseconds{1};
+        GameRuntime runtime(engine, game, mode, {}, timing, {true, 0.001});
+        const auto settings = runtime.settings();
+        output->on_present = [&] {
+            if (observations.presentations == 1)
+                settings.set_frame_pacing({false, 120});
+            else
+                runtime.stop();
+        };
+        runtime.run();
+        EXPECT_EQ(observations.presentations, 2);
+        EXPECT_EQ(settings.snapshot().frame_pacing_revision, 1u);
+        EXPECT_FALSE(settings.snapshot().frame_pacing.enabled);
+        EXPECT_DOUBLE_EQ(settings.snapshot().frame_pacing.target_fps, 120);
+    }
 }
 
 TEST(runtime_lifecycle, owner_hooks) {
@@ -1725,4 +1982,429 @@ TEST(runtime_pressure, watch_failure) {
     EXPECT_THROW(static_cast<void>(PressureAccess::watch_pressure(fixture.runtime, std::move(callback))), CE::Exceptions::failed_operation);
     EXPECT_TRUE(released);
     EXPECT_EQ(fixture.state->current().revision, 0u);
+}
+
+namespace {
+    class PresentationGame final : public CE::Game::AbstractGame {
+        CE::Runtime::Context& engine_;
+        CE::Input::Capture::Lease events_;
+
+    public:
+        const std::thread::id platform_owner = std::this_thread::get_id();
+        std::thread::id simulation_owner;
+        CE::Game::PresentationOptions options{true, std::chrono::milliseconds{1}, 128, 4096};
+        std::function<void()> on_simulation_init;
+        std::function<void(const CE::Game::TickContext&)> on_update;
+        std::function<void()> on_prepare;
+        std::function<void()> on_prepare_presentation;
+        std::function<bool(const CE::Game::PresentationContext&)> on_presentation;
+        std::function<void(const CE::Game::PresentationFeedback&)> on_feedback;
+        std::atomic<int> updates{0};
+        mutable std::atomic<int> preparations{0};
+        int ui_updates = 0;
+        mutable std::uint64_t ui_revision = 0;
+        int feedbacks = 0;
+        int platform_inits = 0;
+        int platform_deinits = 0;
+        int simulation_inits = 0;
+        int simulation_deinits = 0;
+
+        explicit PresentationGame(CE::Runtime::Context& engine)
+        : engine_(engine) {}
+        CE::Game::PresentationOptions presentation_options() const override { return options; }
+        void init_platform() override {
+            EXPECT_EQ(std::this_thread::get_id(), platform_owner);
+            ++platform_inits;
+            static_cast<void>(engine_.input().bindings().bind_button({1, 65}, CE::Input::Actions::Id{1}));
+            if (engine_.input().supports(CE::Input::Capture::Channel::Events))
+                events_ = engine_.input().capture(CE::Input::Capture::Channel::Events);
+        }
+        void init_simulation() override {
+            simulation_owner = std::this_thread::get_id();
+            ++simulation_inits;
+            if (on_simulation_init)
+                on_simulation_init();
+        }
+        void deinit_simulation() override {
+            EXPECT_EQ(std::this_thread::get_id(), simulation_owner);
+            ++simulation_deinits;
+        }
+        void deinit_platform() override {
+            EXPECT_EQ(std::this_thread::get_id(), platform_owner);
+            events_.reset();
+            ++platform_deinits;
+        }
+        void update(const CE::Game::TickContext& tick) override {
+            EXPECT_EQ(std::this_thread::get_id(), simulation_owner);
+            ++updates;
+            if (on_update)
+                on_update(tick);
+        }
+        void prepare_render_frame(CE::Rendering::FrameWriter& frame) const override {
+            EXPECT_EQ(std::this_thread::get_id(), simulation_owner);
+            ++preparations;
+            if (on_prepare)
+                on_prepare();
+            static_cast<void>(frame.begin_pass(glm::mat4{1}, glm::mat4{1}));
+        }
+        bool update_presentation(const CE::Game::PresentationContext& context) override {
+            EXPECT_EQ(std::this_thread::get_id(), platform_owner);
+            EXPECT_TRUE(context.window.initialized);
+            EXPECT_GE(context.elapsed_seconds, 0);
+            ++ui_updates;
+            return on_presentation ? on_presentation(context) : true;
+        }
+        std::uint64_t prepare_presentation_frame(CE::Rendering::FrameWriter& frame) const override {
+            EXPECT_EQ(std::this_thread::get_id(), platform_owner);
+            static_cast<void>(frame.begin_pass(glm::mat4{2}, glm::mat4{1}));
+            if (on_prepare_presentation)
+                on_prepare_presentation();
+            return ++ui_revision;
+        }
+        void presentation_feedback(const CE::Game::PresentationFeedback& feedback) override {
+            EXPECT_EQ(std::this_thread::get_id(), platform_owner);
+            EXPECT_GT(feedback.revision, 0u);
+            EXPECT_LE(feedback.prepared_at, feedback.render_started);
+            EXPECT_LE(feedback.render_started, feedback.world_render_finished);
+            EXPECT_LE(feedback.world_render_finished, feedback.ui_render_finished);
+            EXPECT_LE(feedback.ui_render_finished, feedback.presented_at);
+            EXPECT_LE(feedback.revision, ui_revision);
+            ++feedbacks;
+            if (on_feedback)
+                on_feedback(feedback);
+        }
+    };
+}
+
+TEST(presentation, stalled_simulation) {
+    enum class Hold { Initialization, FirstUpdate, FirstPreparation, LaterUpdate };
+    for (const auto hold : {Hold::Initialization, Hold::FirstUpdate, Hold::FirstPreparation, Hold::LaterUpdate}) {
+        SCOPED_TRACE(static_cast<int>(hold));
+        Observations observations;
+        auto renderer = std::make_unique<ContractRenderer>(observations);
+        auto* drawing = renderer.get();
+        CE::Runtime::Context engine(
+            std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations), std::move(renderer),
+            std::make_unique<ContractResources>(), std::make_unique<ContractInput>(observations)
+        );
+        PresentationGame game(engine);
+        CE::Runtime::Simulation::TimingOptions timing;
+        timing.variable_interval = std::chrono::milliseconds{1};
+        CE::Runtime::GameRuntime runtime(engine, game, CE::Runtime::RunMode::Concurrent, {}, timing);
+        std::promise<void> release;
+        const auto released = release.get_future().share();
+        std::atomic<bool> blocked{false};
+        const auto await_release = [&] {
+            blocked.store(true);
+            // Only bounds failure: platform progress releases this gate in the test.
+            if (released.wait_for(std::chrono::seconds{5}) != std::future_status::ready)
+                throw std::runtime_error("presentation progress watchdog");
+        };
+        game.on_simulation_init = [&] {
+            if (hold == Hold::Initialization)
+                await_release();
+        };
+        game.on_update = [&](const auto&) {
+            if ((hold == Hold::FirstUpdate && game.updates == 1) || (hold == Hold::LaterUpdate && game.updates == 2))
+                await_release();
+        };
+        game.on_prepare = [&] {
+            if (hold == Hold::FirstPreparation && game.preparations == 1)
+                await_release();
+        };
+        std::vector<int> layers;
+        drawing->on_clear = [&] { layers.clear(); };
+        drawing->on_render = [&](const auto& frame) { layers.push_back(static_cast<int>(frame.passes()[0].projection[0][0])); };
+        int initial_ui_updates = -1;
+        int initial_polls = 0;
+        int held_presentations = 0;
+        bool checked = false;
+        bool resized = false;
+        bool saw_resized = false;
+        std::vector<std::future<void>> platform_jobs;
+        std::vector<int> job_order;
+        game.on_presentation = [&](const auto& context) {
+            if (resized && context.window.framebuffer_size == CE::Platform::FramebufferSize{80, 60})
+                saw_resized = true;
+            if (blocked.load() && platform_jobs.empty()) {
+                for (int index = 0; index != 3; ++index) {
+                    platform_jobs.push_back(engine.platform_dispatcher().submit([&, index](auto& owner) {
+                        EXPECT_EQ(std::this_thread::get_id(), game.platform_owner);
+                        job_order.push_back(index);
+                        if (index == 0) {
+                            const auto dispatch = owner.platform_dispatcher().diagnostics();
+                            EXPECT_EQ(dispatch.running, 1u);
+                            EXPECT_GE(dispatch.pending, 2u);
+                        }
+                    }));
+                }
+            }
+            return true;
+        };
+        game.on_feedback = [&](const auto& feedback) {
+            if (checked || !blocked.load())
+                return;
+            if (hold == Hold::LaterUpdate && !feedback.world_present)
+                return; // Require replay of a completed world, rather than an empty backdrop.
+            EXPECT_FALSE(layers.empty());
+            EXPECT_EQ(layers.back(), 2); // Overlay follows the optional world on every composition.
+            EXPECT_EQ(feedback.world_present, hold == Hold::LaterUpdate);
+            if (initial_ui_updates < 0) {
+                initial_ui_updates = game.ui_updates;
+                initial_polls = observations.polls;
+                engine.window().resize(40, 30);
+                resized = true;
+            }
+            ++held_presentations;
+            if (game.ui_updates >= initial_ui_updates + 3 && observations.polls >= initial_polls + 3 && saw_resized &&
+                job_order.size() == 3) {
+                checked = true;
+                runtime.stop();
+                release.set_value();
+            }
+        };
+        EXPECT_NO_THROW(runtime.run());
+        EXPECT_TRUE(checked);
+        EXPECT_TRUE(saw_resized);
+        EXPECT_GE(held_presentations, 3);
+        EXPECT_NE(game.simulation_owner, game.platform_owner);
+        EXPECT_EQ(game.platform_inits, 1);
+        EXPECT_EQ(game.platform_deinits, 1);
+        EXPECT_EQ(game.simulation_inits, 1);
+        EXPECT_EQ(game.simulation_deinits, 1);
+        EXPECT_EQ(observations.presentations, game.feedbacks);
+        EXPECT_EQ(job_order, (std::vector<int>{0, 1, 2}));
+        for (auto& job : platform_jobs)
+            EXPECT_NO_THROW(job.get());
+    }
+}
+
+TEST(presentation, bootstrap_frame_cap) {
+    Observations observations;
+    CE::Runtime::Context engine(
+        std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+        std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+        std::make_unique<ContractInput>(observations)
+    );
+    PresentationGame game(engine);
+    // The second composition deadline lies beyond the fixture watchdog. Native
+    // input and UI updates must continue while bootstrap honors the render cap.
+    CE::Runtime::GameRuntime runtime(engine, game, CE::Runtime::RunMode::Concurrent, {}, {}, {.enabled = true, .target_fps = 0.001});
+    std::promise<void> release;
+    const auto released = release.get_future().share();
+    std::atomic<bool> blocked{false};
+    bool presented = false;
+    bool checked = false;
+    int subsequent_updates = 0;
+    int initial_polls = 0;
+    game.on_simulation_init = [&] {
+        blocked.store(true);
+        if (released.wait_for(std::chrono::seconds{5}) != std::future_status::ready)
+            throw std::runtime_error("bootstrap frame cap watchdog");
+    };
+    game.on_feedback = [&](const auto& feedback) {
+        EXPECT_FALSE(feedback.world_present);
+        presented = true;
+        initial_polls = observations.polls;
+    };
+    game.on_presentation = [&](const auto& context) {
+        if (blocked.load() && presented && ++subsequent_updates == 8) {
+            EXPECT_EQ(observations.presentations, 1);
+            EXPECT_GT(observations.polls, initial_polls);
+            checked = true;
+            context.request_stop();
+            release.set_value();
+        }
+        return true;
+    };
+    EXPECT_NO_THROW(runtime.run());
+    EXPECT_TRUE(checked);
+    EXPECT_GE(game.ui_updates, 9);
+    EXPECT_EQ(observations.presentations, 1);
+    EXPECT_EQ(runtime.diagnostics().rendered, 1u);
+    EXPECT_EQ(game.simulation_inits, 1);
+    EXPECT_EQ(game.simulation_deinits, 1);
+}
+
+TEST(presentation, input_overflow_boundary) {
+    // Exercise both the complete-poll bound and a single oversized record batch.
+    for (const bool record_overflow : {false, true}) {
+        SCOPED_TRACE(record_overflow);
+        Observations observations;
+        auto input = std::make_unique<ContractInput>(observations);
+        auto* sampling = input.get();
+        sampling->records_per_poll = record_overflow ? 3 : 0;
+        CE::Runtime::Context engine(
+            std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+            std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(), std::move(input)
+        );
+        PresentationGame game(engine);
+        game.options.gameplay_capacity = record_overflow ? 128 : 2;
+        game.options.record_capacity = record_overflow ? 2 : 4096;
+        CE::Runtime::Simulation::TimingOptions timing;
+        timing.variable_interval = std::chrono::milliseconds{1};
+        CE::Runtime::GameRuntime runtime(engine, game, CE::Runtime::RunMode::Concurrent, {}, timing);
+        std::promise<void> release;
+        const auto released = release.get_future().share();
+        std::atomic<bool> blocked{false};
+        std::atomic<bool> reset_seen{false};
+        bool released_gate = false;
+        bool ui_saw_records = false;
+        int held_updates = 0;
+        sampling->on_poll = [&](auto& bindings) { bindings.on_button({1, 65}, true); };
+        game.on_update = [&](const auto& tick) {
+            if (game.updates == 1) {
+                blocked.store(true);
+                if (released.wait_for(std::chrono::seconds{5}) != std::future_status::ready)
+                    throw std::runtime_error("overflow presentation watchdog");
+                return;
+            }
+            EXPECT_LE(tick.input.polls().size(), game.options.gameplay_capacity);
+            EXPECT_LE(tick.input.records().size(), game.options.record_capacity);
+            const auto button = tick.input.button(CE::Input::Actions::Id{1});
+            if (tick.input_reset_epoch) {
+                EXPECT_FALSE(button.held());
+                EXPECT_FALSE(button.pressed());
+                reset_seen.store(true);
+                tick.request_stop();
+            }
+        };
+        game.on_presentation = [&](const auto& context) {
+            ui_saw_records |= !context.input.records().empty();
+            if (blocked.load() && !released_gate && ++held_updates >= 8) {
+                released_gate = true;
+                release.set_value();
+            }
+            return true;
+        };
+        EXPECT_NO_THROW(runtime.run());
+        EXPECT_TRUE(released_gate);
+        EXPECT_TRUE(reset_seen.load());
+        EXPECT_EQ(ui_saw_records, record_overflow);
+    }
+}
+
+TEST(presentation, hook_failure_cleanup) {
+    for (const auto mode : {CE::Runtime::RunMode::Sequential, CE::Runtime::RunMode::Concurrent}) {
+        for (int failure = 0; failure != 3; ++failure) {
+            SCOPED_TRACE(static_cast<int>(mode));
+            SCOPED_TRACE(failure);
+            Observations observations;
+            CE::Runtime::Context engine(
+                std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+                std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+                std::make_unique<ContractInput>(observations)
+            );
+            PresentationGame game(engine);
+            game.on_presentation = [failure](const auto&) {
+                if (failure == 0)
+                    throw std::runtime_error("presentation update failure");
+                return true;
+            };
+            game.on_prepare_presentation = [failure] {
+                if (failure == 1)
+                    throw std::runtime_error("presentation preparation failure");
+            };
+            game.on_feedback = [](const auto&) { throw std::runtime_error("presentation feedback failure"); };
+            CE::Runtime::GameRuntime runtime(engine, game, mode);
+            EXPECT_THROW(runtime.run(), std::runtime_error);
+            EXPECT_EQ(game.platform_inits, 1);
+            EXPECT_EQ(game.platform_deinits, 1);
+            EXPECT_EQ(game.simulation_inits, game.simulation_deinits);
+            EXPECT_EQ(observations.shutdowns, 1);
+            EXPECT_EQ(observations.attached, nullptr);
+            EXPECT_EQ(observations.presentations, failure == 2 ? 1 : 0);
+        }
+    }
+}
+
+TEST(presentation, capture_cancels_gameplay) {
+    for (const auto mode : {CE::Runtime::RunMode::Sequential, CE::Runtime::RunMode::Concurrent}) {
+        SCOPED_TRACE(static_cast<int>(mode));
+        Observations observations;
+        CE::Runtime::Context engine(
+            std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+            std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(),
+            std::make_unique<ContractInput>(observations)
+        );
+        PresentationGame game(engine);
+        bool ui_saw_press = false;
+        bool cancelled = false;
+        game.on_presentation = [&](const auto& context) {
+            ui_saw_press |= context.input.button(CE::Input::Actions::Id{1}).pressed();
+            return false;
+        };
+        game.on_update = [&](const auto& tick) {
+            EXPECT_FALSE(tick.input.button(CE::Input::Actions::Id{1}).held());
+            EXPECT_FALSE(tick.input.button(CE::Input::Actions::Id{1}).pressed());
+            if (tick.input_reset_epoch) {
+                cancelled = true;
+                tick.request_stop();
+            }
+        };
+        CE::Runtime::GameRuntime runtime(engine, game, mode);
+        EXPECT_NO_THROW(runtime.run());
+        EXPECT_TRUE(ui_saw_press);
+        EXPECT_TRUE(cancelled);
+    }
+}
+
+TEST(presentation, disabled_preserves_backpressure) {
+    for (const std::size_t capacity : {1u, 3u}) {
+        SCOPED_TRACE(capacity);
+        Observations observations;
+        auto input = std::make_unique<ContractInput>(observations);
+        auto* sampling = input.get();
+        CE::Runtime::Context engine(
+            std::make_unique<ContractDisplay>(), std::make_unique<ContractSurface>(observations),
+            std::make_unique<ContractRenderer>(observations), std::make_unique<ContractResources>(), std::move(input)
+        );
+        PresentationGame game(engine);
+        game.options.enabled = false;
+        CE::Input::PollingOptions polling;
+        polling.policy = capacity == 1 ? CE::Input::PollingPolicy::Lockstep : CE::Input::PollingPolicy::Finite;
+        polling.capacity = capacity;
+        CE::Runtime::GameRuntime runtime(engine, game, CE::Runtime::RunMode::Concurrent, polling);
+        std::mutex sample_mutex;
+        std::condition_variable sampled;
+        int last_sampled = 0;
+        int full_poll_count = 0;
+        int first_presentations = 0;
+        sampling->on_poll = [&](auto& bindings) {
+            bindings.on_button({1, 65}, true);
+            {
+                std::lock_guard lock(sample_mutex);
+                last_sampled = observations.polls;
+            }
+            sampled.notify_all();
+        };
+        game.on_update = [&](const auto& tick) {
+            if (game.updates != 2)
+                return;
+            full_poll_count = static_cast<int>(tick.input.latest_poll()->poll() + capacity);
+            {
+                std::unique_lock lock(sample_mutex);
+                if (!sampled.wait_for(lock, std::chrono::seconds{5}, [&] { return last_sampled >= full_poll_count; }))
+                    throw std::runtime_error("default polling capacity watchdog");
+            }
+            for (int index = 0; index != 2; ++index) {
+                auto check = engine.platform_dispatcher().submit([&, index](auto&) {
+                    EXPECT_EQ(observations.polls, full_poll_count);
+                    if (index == 0)
+                        first_presentations = observations.presentations;
+                    else
+                        EXPECT_GT(observations.presentations, first_presentations);
+                });
+                if (check.wait_for(std::chrono::seconds{5}) != std::future_status::ready)
+                    throw std::runtime_error("default platform progress watchdog");
+                check.get();
+            }
+            runtime.stop();
+        };
+        EXPECT_NO_THROW(runtime.run());
+        EXPECT_EQ(observations.polls, full_poll_count);
+        EXPECT_EQ(game.ui_updates, 0);
+        EXPECT_EQ(game.ui_revision, 0u);
+        EXPECT_EQ(game.feedbacks, 0);
+    }
 }

@@ -10,6 +10,7 @@
 
 #include "simulation-scheduler.h"
 #include "frame-pacer.h"
+#include "runtime-settings.h"
 #include "runtime-lifecycle.h"
 #include "shutdown.h"
 
@@ -66,8 +67,6 @@ namespace CE::Runtime {
         ::CE::Game::AbstractGame& game_;
         ::CE::Runtime::RunMode mode_;
         Input::PollingOptions polling_;
-        ::CE::Runtime::Simulation::TimingOptions timing_;
-        ::CE::Runtime::FramePacingOptions frame_pacing_;
         ::CE::Runtime::RuntimeStats diagnostics_{::CE::Diagnostics::next_domain_id()};
         const char* phase_ = "reserve_session"; // Platform owner; retained first failing phase.
         std::atomic<bool> run_finished_{false};
@@ -86,6 +85,7 @@ namespace CE::Runtime {
             std::condition_variable wake;
         };
         std::shared_ptr<Scheduler> scheduler_ = std::make_shared<Scheduler>();
+        RuntimeSettings settings_;
         ::CE::Runtime::SimulationDispatcher simulation_dispatcher_;
         std::function<std::thread(std::function<void()>)> simulation_thread_factory_;
         std::shared_ptr<::CE::Runtime::Detail::RuntimePressureState> pressure_state_;
@@ -116,6 +116,7 @@ namespace CE::Runtime {
         // its return/throw; live sampling rejects. Counters publish after join.
         [[nodiscard]] CE_API ::CE::Runtime::RuntimeStats diagnostics() const;
         [[nodiscard]] RuntimeLifecycle lifecycle() const noexcept { return lifecycle_; }
+        [[nodiscard]] RuntimeSettings settings() const noexcept { return settings_; }
         [[nodiscard]] CE_API ShutdownEndpoint shutdown() const;
         /** Install one host authority before run. Negotiate requires a consumable
          * native close; Force explicitly keeps native close unconditional.
@@ -139,7 +140,7 @@ namespace CE::Runtime {
         CE_API void run_sequential();
         CE_API void run_concurrent();
         CE_API void finish_unstarted_session();
-        CE_API void pump_shutdown_requests(std::exception_ptr& failure);
+        CE_API void pump_shutdown_requests(std::exception_ptr& failure, bool bounded_dispatch = false);
         CE_API void finish_worker_shutdown(std::exception_ptr& failure);
         CE_API void preserve_failure(std::exception_ptr& first, const char* phase, std::exception_ptr next);
         CE_API void report_session(bool failed) const noexcept;

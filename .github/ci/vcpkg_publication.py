@@ -11,7 +11,7 @@ from github_api import GitHubApi
 from vcpkg_cache import TAR_LIMIT
 
 
-REPOSITORY = "cppcooper/cheryl-engine"
+REPOSITORY = "sophia-labs-dev/cheryl-engine"
 ARTIFACT = re.compile(r"vcpkg-cache-X64-([A-Za-z0-9_.-]+)-([1-9][0-9]*)")
 PREFIX = "vcpkg-v1-Windows-X64-msvc-"
 SNAPSHOT = re.compile(re.escape(PREFIX) + r"[1-9][0-9]*-[1-9][0-9]*")

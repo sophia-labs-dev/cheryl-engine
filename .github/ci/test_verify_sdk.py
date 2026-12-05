@@ -54,6 +54,23 @@ class RelocationTests(unittest.TestCase):
              self.assertRaisesRegex(ValueError, "loads libpng16.so.16 outside its package"):
             verify_sdk.check_relocated_runtimes(self.sdk, {"system": "Linux"})
 
+    def test_external_prerequisite(self):
+        outside = self.root / "native prerequisites/libpng16.so.16"
+        outside.parent.mkdir()
+        outside.write_bytes(b"host runtime fixture")
+
+        def execute(command, **kwargs):
+            output = ("(RUNPATH) Library runpath: [$ORIGIN]\n(NEEDED) Shared library: [libpng16.so.16]\n"
+                      if command[0] == "readelf" else
+                      f"libpng16.so.16 => {outside} (0x123456)\n"
+                      "libz.so.1 => /native/libz.so.1 (0x234567)\n")
+            return self.result(command, output)
+
+        metadata = {"system": "Linux", "shared_runtime_dependencies": [
+            {"artifact": "libpng16.so.16", "deployment": "external"}]}
+        with patch.object(verify_sdk.subprocess, "run", side_effect=execute):
+            verify_sdk.check_relocated_runtimes(self.sdk, metadata)
+
     def test_relocated_runtime(self):
         dependency = self.library.with_name("libpng16.so.16")
         dependency.write_bytes(b"packaged runtime fixture")

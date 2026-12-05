@@ -5,6 +5,7 @@
 #include "image.h"
 
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -22,6 +23,14 @@ namespace CE::Assets::Images {
     [[nodiscard]] CE_API Decoded decode(const std::filesystem::path& file);
     // CPU-only memory decode with the same owned RGBA representation as file decoding.
     [[nodiscard]] CE_API Decoded decode(std::span<const unsigned char> bytes);
+    // Validate the entire owned RGBA buffer before reading. A zero-sized or
+    // out-of-bounds source rectangle, malformed buffer or overflow throws
+    // std::invalid_argument. crop returns independent tightly packed pixels.
+    [[nodiscard]] CE_API Decoded crop(const Decoded& source, Rendering::Geometry::PixelRect rectangle);
+    // Inclusive nonzero-alpha scan within rectangle, expressed in source pixel
+    // coordinates as a half-open PixelRect. Fully transparent input is nullopt.
+    [[nodiscard]] CE_API std::optional<Rendering::Geometry::PixelRect> alpha_bounds(
+        const Decoded& source, Rendering::Geometry::PixelRect rectangle);
 }
 
 /**

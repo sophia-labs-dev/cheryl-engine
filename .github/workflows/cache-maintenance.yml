@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   cleanup:
-    if: github.repository == 'cppcooper/cheryl-engine'
+    if: github.repository == 'sophia-labs-dev/cheryl-engine'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

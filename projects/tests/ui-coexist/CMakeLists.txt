@@ -1,4 +1,4 @@
-include("${CHERYL_REPOSITORY_ROOT}/projects/modules/ui/rmlui/cmake/TestFont.cmake")
+include("${CHERYL_MODULES_SOURCE_DIR}/ui/rmlui/cmake/TestFont.cmake")
 cheryl_rmlui_test_font(test_font)
 file(GLOB_RECURSE ui_coexist_sources CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")

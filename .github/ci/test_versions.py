@@ -266,6 +266,10 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(versions.affected_components({"projects/engine/tests/unit/src/test.cpp", "docs/site/runtime/logging.md",
                                                        "docs/site/modules/rmlui.md", ".github/workflows/ci.yml"}), set())
         self.assertEqual(versions.affected_components({"projects/apps/first-game/src/first-game.cpp"}), set())
+        modules = versions.affected_components({"projects/modules"})
+        self.assertIn("VERSION_PROJECT_MODULE_STARTUP", modules)
+        self.assertIn("VERSION_PROJECT_MODULE_UI_RMLUI", modules)
+        self.assertNotIn(versions.ENGINE, modules)
 
     def test_release_target(self):
         for current, stable, expected in (("4.0.9", "4.0.0", "4.1.0"), ("4.3.2", "4.0.0", "4.3.0"),
@@ -401,6 +405,21 @@ class AutomationTests(unittest.TestCase):
         planned = self.automation.planned_versions(state(), B)
         self.assertEqual(planned[versions.PROJECT], "5.0.0")
         self.assertEqual(planned[versions.ENGINE], "7.0.0")
+
+    def test_removed_components(self):
+        retired = "VERSION_PROJECT_MODULE_GENERATION"
+        self.git.files[A][versions.VERSION_FILE] = TEXT + f"set({retired} 1.0.0)\n"
+        self.git.files[B][versions.VERSION_FILE] = TEXT.replace(
+            "set(VERSION_PROJECT_APP_DEMO 1.0.0)\n", "")
+        self.git.paths[B] = {versions.VERSION_FILE, "projects/apps/demo/CMakeLists.txt"}
+        self.automation.maintain()
+        actual = versions.read_versions(self.git.text(GENERATED, versions.VERSION_FILE))
+        self.assertNotIn(retired, actual)
+        self.assertNotIn("VERSION_PROJECT_APP_DEMO", actual)
+        self.assertEqual(actual[versions.PROJECT], "4.0.1")
+        self.assertEqual(actual[versions.ENGINE], "4.0.0")
+        generated = json.loads(self.git.text(GENERATED, versions.STATE_FILE))
+        self.assertEqual(set(generated["versions"]), set(actual))
 
     def test_version_only(self):
         self.git.paths[B] = set(versions.OWNED_FILES)

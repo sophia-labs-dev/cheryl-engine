@@ -30,6 +30,11 @@ if(NOT TARGET Cheryl::Startup)
             set(CHERYL_BUILD_DEBUG_TERMINAL_LINUX OFF)
             set(CHERYL_BUILD_UI_TGUI OFF)
             set(CHERYL_BUILD_UI_RMLUI OFF)
+            set(CHERYL_BUILD_CONSOLE OFF)
+            set(CHERYL_BUILD_GENERATION OFF)
+            set(CHERYL_BUILD_MAGIC OFF)
+            set(CHERYL_BUILD_STORYTELLING OFF)
+            set(CHERYL_BUILD_LIVING_WORLD OFF)
             set(CHERYL_BUILD_AUDIO_MINIAUDIO OFF)
             set(CHERYL_BUILD_WORKER_TOPOLOGY_HWLOC OFF)
             set(CHERYL_BUILD_WORKER_TOPOLOGY_JSON OFF)
@@ -83,13 +88,23 @@ add_executable(${TARGET_APP_FIRST_GAME} src/main.cpp src/first-game.cpp)
 set_target_properties(${TARGET_APP_FIRST_GAME} PROPERTIES
     OUTPUT_NAME "${OUTPUT_APP_FIRST_GAME}"
     RUNTIME_OUTPUT_DIRECTORY "${first_game_output}")
-target_compile_definitions(${TARGET_APP_FIRST_GAME} PRIVATE
-    CHERYL_FIRST_GAME_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 target_link_libraries(${TARGET_APP_FIRST_GAME} PRIVATE
     Cheryl::Startup Cheryl::NativeGLFW)
+cheryl_install_game(TARGET ${TARGET_APP_FIRST_GAME} ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets" COMPONENT Game)
 
 # Source Debug Engine exports its sanitizer link requirements. Its directory-local
 # instrumentation does not reach this outer application's translation units.
 if(first_game_source_consumer AND NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_compile_options(${TARGET_APP_FIRST_GAME} PRIVATE -fsanitize=address,undefined)
+endif()
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    if(NOT DEFINED CPACK_PACKAGE_NAME)
+        set(CPACK_PACKAGE_NAME first-game)
+    endif()
+    if(NOT DEFINED CPACK_PACKAGE_VERSION)
+        set(CPACK_PACKAGE_VERSION 1.0.0)
+    endif()
+    set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${PROJECT_NAME};Game;/")
+    include(CPack)
 endif()

@@ -2,6 +2,7 @@
   "version": "@VERSION_PROJECT_CHERYL@",
   "component_versions": {@sdk_component_versions@},
   "linkage": "@sdk_linkage@",
+  "dependency_policy": "lean",
   "engine_library": "@sdk_engine_library@",
   "engine_import_library": "@sdk_engine_import_library@",
   "system": "@CMAKE_SYSTEM_NAME@",
@@ -18,6 +19,7 @@
   "windows_minimum_version": "@sdk_windows_minimum_version@",
   "public_template_dependencies": ["CTTI", "GLM", "CLI11 (when Startup is selected)", "selected UI toolkit headers"],
   "features": {
+    "console": "@sdk_console@",
     "startup": "@sdk_startup@",
     "startup_opengl": "@sdk_startup_opengl@",
     "workers": "@sdk_workers@",

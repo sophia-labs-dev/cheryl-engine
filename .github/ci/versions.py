@@ -10,7 +10,7 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[2]
-REPOSITORY = "cppcooper/cheryl-engine"
+REPOSITORY = "sophia-labs-dev/cheryl-engine"
 VERSION_FILE = "cmake/CherylVersions.cmake"
 STATE_FILE = ".github/ci/version-state.json"
 OWNED_FILES = {VERSION_FILE, STATE_FILE}
@@ -102,6 +102,9 @@ def affected_components(paths):
     for path in paths:
         if path in OWNED_FILES or path.endswith((".md", ".rst")) or "/tests/" in path or "/docs/" in path:
             continue
+        if path == "projects/modules":
+            affected.update(component for component in COMPONENT_PATHS.values() if component.startswith("VERSION_PROJECT_MODULE_"))
+            affected.update({"VERSION_PROJECT_MODULE_STARTUP", "VERSION_PROJECT_MODULE_WORKERS", "VERSION_PROJECT_MODULE_CONSOLE"})
         for prefix, component in COMPONENT_PATHS.items():
             if path.startswith(prefix):
                 affected.add(component)
@@ -276,6 +279,7 @@ class Automation:
                 raise ValueError("An integration commit has no parent")
             before = read_versions(self.git.text(parents[0], VERSION_FILE))
             after = read_versions(self.git.text(revision, VERSION_FILE))
+            values = {name: value for name, value in values.items() if name in after}
             paths = self.git.changed(parents[0], revision)
             if not paths - OWNED_FILES and STATE_FILE in paths:
                 raw = self.git.text(revision, STATE_FILE, optional=True)
@@ -290,6 +294,8 @@ class Automation:
             if not paths - OWNED_FILES:
                 continue
             for name in {PROJECT, *affected_components(paths)} - manual.keys():
+                if name not in after:
+                    continue
                 if name not in values:
                     raise ValueError(f"Missing component version: {name}")
                 values[name] = patch_version(values[name])

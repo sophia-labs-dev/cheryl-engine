@@ -1,4 +1,4 @@
-"""Extract an SDK and check independent consumers using only installed libraries."""
+"""Check relocated SDK consumers with their declared native prerequisites."""
 
 import argparse
 import hashlib
@@ -11,26 +11,28 @@ import subprocess
 import tarfile
 import zipfile
 
-from package import check_contents, check_runtime_imports, system_runtime
+from package import check_contents, check_runtime_imports, external_runtimes, system_runtime
+from verify_game import package_game, run_game
 
 
-def check_relocated_runtimes(sdk, metadata):
+def check_relocated_runtimes(sdk, metadata, *, environment=None):
     if metadata["system"] != "Linux":
         return
     files = {path for path in (sdk / "lib").glob("*.so*") if path.is_file()}
     libraries = {path.resolve() for path in files}
     required = {path.name for path in files}
+    external = external_runtimes(metadata)
     for library in sorted(libraries):
         dynamic = subprocess.run(["readelf", "-d", library], check=True, capture_output=True, text=True).stdout
         paths = re.findall(r"\((?:RUNPATH|RPATH)\).*?\[(.*?)\]", dynamic)
         if paths != ["$ORIGIN"]:
             raise ValueError(f"SDK library requires a relative runtime search path: {library.name}: {paths}")
         required.update(re.findall(r"\(NEEDED\).*?\[([^]]+)\]", dynamic))
-    # ldd also lists the private dependencies of allowed host interfaces. Those
-    # remain host-owned, while every packaged runtime and direct SDK import must
-    # resolve within the SDK unless it is itself an allowed system interface.
+    # External native prerequisites and their dependencies remain host-owned.
+    # SDK-owned runtimes must still resolve inside the relocated SDK.
     for library in sorted(libraries):
-        loaded = subprocess.run(["ldd", library], check=True, capture_output=True, text=True).stdout
+        loaded = subprocess.run(["ldd", library], check=True, capture_output=True, text=True,
+                                env=environment).stdout
         for line in loaded.splitlines():
             match = re.match(r"\s*(\S+)\s+=>\s+(.+)", line)
             if not match:
@@ -39,9 +41,25 @@ def check_relocated_runtimes(sdk, metadata):
             location = re.sub(r"\s+\(0x[0-9a-fA-F]+\)\s*$", "", location).strip()
             if location == "not found":
                 raise ValueError(f"Relocated SDK cannot load {name} required by {library.name}")
-            if (name in required and not system_runtime(name, "Linux")
+            if (name in required and name not in external and not system_runtime(name, "Linux")
                     and not Path(location).resolve().is_relative_to(sdk.resolve())):
                 raise ValueError(f"Relocated SDK loads {name} outside its package: {location}")
+
+
+def dependency_prefixes(producer, supplied):
+    """Reuse prepared native packages without reusing any producer targets."""
+    cache = producer / "CMakeCache.txt"
+    values = {}
+    if cache.is_file():
+        for line in cache.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"(CMAKE_PREFIX_PATH|VCPKG_INSTALLED_DIR|VCPKG_TARGET_TRIPLET):[^=]+=(.*)", line)
+            if match:
+                values[match[1]] = match[2]
+    prefixes = [str(path.resolve()) for path in supplied]
+    prefixes.extend(filter(None, values.get("CMAKE_PREFIX_PATH", "").split(";")))
+    if values.get("VCPKG_INSTALLED_DIR") and values.get("VCPKG_TARGET_TRIPLET"):
+        prefixes.append((Path(values["VCPKG_INSTALLED_DIR"]) / values["VCPKG_TARGET_TRIPLET"]).as_posix())
+    return list(dict.fromkeys(prefixes))
 
 
 def main():
@@ -50,6 +68,7 @@ def main():
     parser.add_argument("--packages", type=Path, required=True)
     parser.add_argument("--build-dir", type=Path, required=True)
     parser.add_argument("--producer-build", type=Path, required=True)
+    parser.add_argument("--dependency-prefix", type=Path, action="append", default=[])
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--phase", choices=("all", "build", "test"), default="all")
     args = parser.parse_args()
@@ -82,40 +101,47 @@ def main():
         raise ValueError("Expected one SDK root")
     sdk = roots[0]
     metadata = json.loads((sdk / "SDK-MANIFEST.json").read_text(encoding="utf-8"))
+    native_prefixes = dependency_prefixes(args.producer_build, args.dependency_prefix)
+    environment = os.environ.copy()
+    debug = metadata["configuration"] == "Debug"
+    if metadata["system"] == "Windows":
+        subdirectories = ("debug/bin", "bin") if debug else ("bin",)
+        directories = [str(sdk / "bin"), *(str(Path(prefix) / name)
+                        for prefix in native_prefixes for name in subdirectories)]
+        environment["PATH"] = os.pathsep.join(filter(None, (*directories, environment.get("PATH", ""))))
+    elif native_prefixes:
+        subdirectories = ("debug/lib", "debug/lib64", "lib", "lib64") if debug else ("lib", "lib64")
+        directories = [str(Path(prefix) / name) for prefix in native_prefixes for name in subdirectories]
+        environment["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, (*directories, environment.get("LD_LIBRARY_PATH", ""))))
     if args.phase != "test":
         check_contents(sdk, metadata)
         check_runtime_imports(sdk, metadata)
-        check_relocated_runtimes(sdk, metadata)
+        check_relocated_runtimes(sdk, metadata, environment=environment)
         # Source and producer build paths must never be required by the import files.
         for config in sdk.rglob("*.cmake"):
             contents = config.read_text(encoding="utf-8")
             if any(path.resolve().as_posix() in contents for path in (source, args.producer_build)):
                 raise ValueError(f"SDK leaks a producer path: {config}")
-    environment = os.environ.copy()
-    if metadata["system"] == "Windows":
-        environment["PATH"] = os.pathsep.join((str(sdk / "bin"), environment.get("PATH", "")))
     commands = []
     if args.phase != "test":
+        prefix_argument = "-DCMAKE_PREFIX_PATH=" + ";".join((str(sdk), *native_prefixes))
         configure = ["cmake", "-S", source / ".github/ci/sdk-consumer", "-B", build, "-G", "Ninja",
-                     f"-DCMAKE_PREFIX_PATH={sdk}", f"-DCHERYL_REPOSITORY_ROOT={source.as_posix()}",
+                     prefix_argument, f"-DCHERYL_REPOSITORY_ROOT={source.as_posix()}",
                      f"-DCMAKE_BUILD_TYPE={metadata['configuration']}"]
         if metadata["system"] == "Windows" and environment.get("CMAKE_CXX_COMPILER_LAUNCHER") == "ccache":
             configure += ["-DCMAKE_POLICY_DEFAULT_CMP0141=NEW",
                           "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>"]
         # Copy a complete tiny project outside the repository. It has no source
-        # header paths, test fixtures, toolchain file, or producer target access.
+        # header paths, test fixtures, or producer target access. External native
+        # prerequisites are resolved from the consumer's dependency environment.
         shutil.copytree(source / ".github/ci/sdk-consumer/standalone", hermetic_source)
         hermetic_configure = ["cmake", "-S", hermetic_source, "-B", hermetic_build, "-G", "Ninja",
-                              f"-DCMAKE_PREFIX_PATH={sdk}", f"-DCMAKE_BUILD_TYPE={metadata['configuration']}",
+                              prefix_argument, f"-DCMAKE_BUILD_TYPE={metadata['configuration']}",
                               "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF", "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF"]
-        # Native implementations come from the SDK for either Engine linkage.
-        for dependency in ("Freetype", "harfbuzz", "ICU", "hwloc", "hidapi"):
-            hermetic_configure.append(f"-DCMAKE_DISABLE_FIND_PACKAGE_{dependency}=TRUE")
-        if metadata.get("linkage") == "shared":
-            for dependency in ("PkgConfig", "OpenGL", "X11"):
-                hermetic_configure.append(f"-DCMAKE_DISABLE_FIND_PACKAGE_{dependency}=TRUE")
         if metadata["system"] == "Windows":
             hermetic_configure.append("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+        if native_prefixes:
+            hermetic_configure.append(f"-DCHERYL_GAME_NATIVE_PREFIX={native_prefixes[-1]}")
         commands.extend([configure, hermetic_configure,
                          ["cmake", "--build", build, "--parallel", str(args.jobs)],
                          ["cmake", "--build", hermetic_build, "--parallel", str(args.jobs)]])
@@ -127,6 +153,11 @@ def main():
     for command in commands:
         print("+ " + subprocess.list2cmdline(list(map(str, command))), flush=True)
         subprocess.run(command, env=environment, check=True)
+    game_work = build.parent / (build.name + "-packaged-game")
+    if args.phase != "test":
+        package_game(hermetic_build, game_work, metadata, environment)
+    if args.phase != "build":
+        run_game(game_work, metadata, environment)
 
 
 if __name__ == "__main__":

@@ -87,6 +87,7 @@ class RunnerTests(unittest.TestCase):
                     self.assertIn(f"-DCHERYL_BUILD_SHARED_LIBS={'ON' if linkage == 'shared' else 'OFF'}", configure[0])
                     self.assertIn(f"-DCHERYL_BUILD_SDK={'ON' if sdk else 'OFF'}", configure[0])
                     self.assertIn(f"-DCHERYL_BUILD_TESTS={'OFF' if profile == 'consumer' else 'ON'}", configure[0])
+                    self.assertIn(f"-DCHERYL_BUILD_CONSOLE={'ON' if profile == 'modules' else 'OFF'}", configure[0])
                     self.assertIn(f"-DCHERYL_BUILD_WORKER_TOPOLOGY_HWLOC={hwloc}", configure[0])
                     self.assertIn(f"-DCMAKE_BUILD_TYPE={configuration}", configure[0])
                     self.assertEqual(configure[0][2:8],
@@ -315,6 +316,9 @@ class SdkPhaseTests(unittest.TestCase):
         standalone.mkdir(parents=True)
         (standalone / "CMakeLists.txt").write_text("project(independent)", encoding="utf-8")
         self.metadata = {"system": "Windows", "configuration": "RelWithDebInfo", "linkage": "shared"}
+        self.write_package()
+
+    def write_package(self):
         archive = self.packages / "sdk.zip"
         with zipfile.ZipFile(archive, "w") as output:
             output.writestr("sdk/SDK-MANIFEST.json", json.dumps(self.metadata))
@@ -328,8 +332,13 @@ class SdkPhaseTests(unittest.TestCase):
             arguments += ["--phase", phase]
         with patch("sys.argv", arguments), patch.object(verify_sdk, "check_contents"), \
              patch.object(verify_sdk, "check_runtime_imports"), \
+             patch.object(verify_sdk, "check_relocated_runtimes"), \
+             patch.object(verify_sdk, "package_game") as game_package, \
+             patch.object(verify_sdk, "run_game") as game_run, \
              patch.object(verify_sdk.subprocess, "run") as command, redirect_stdout(io.StringIO()):
             verify_sdk.main()
+        self.game_packages = game_package.call_args_list
+        self.game_runs = game_run.call_args_list
         return command.call_args_list
 
     def test_split(self):
@@ -337,15 +346,19 @@ class SdkPhaseTests(unittest.TestCase):
         self.assertEqual([call.args[0][:2] for call in commands],
                          [["cmake", "-S"], ["cmake", "-S"], ["cmake", "--build"], ["cmake", "--build"]])
         standalone = commands[1].args[0]
-        self.assertIn("-DCMAKE_DISABLE_FIND_PACKAGE_ICU=TRUE", standalone)
+        self.assertFalse(any(str(argument).startswith("-DCMAKE_DISABLE_FIND_PACKAGE_") for argument in standalone))
         self.assertNotIn(f"-DCHERYL_REPOSITORY_ROOT={self.root.as_posix()}", standalone)
         self.assertTrue((self.root / "consumer-standalone-source/CMakeLists.txt").is_file())
+        self.assertEqual(len(self.game_packages), 1)
+        self.assertFalse(self.game_runs)
         # Testing uses the already extracted SDK and never opens the package again.
         (self.packages / "sdk.zip").unlink()
         (self.packages / "SHA256SUMS").unlink()
         commands = self.invoke("test")
         self.assertEqual(len(commands), 2)
         self.assertEqual(commands[0].args[0][0], "ctest")
+        self.assertFalse(self.game_packages)
+        self.assertEqual(len(self.game_runs), 1)
         sdk = self.build.parent / "consumer-relocated-sdk/sdk"
         search = commands[0].kwargs["env"]["PATH"].split(verify_sdk.os.pathsep)
         self.assertEqual(search[0], str(sdk / "bin"))
@@ -357,6 +370,38 @@ class SdkPhaseTests(unittest.TestCase):
     def test_missing_build(self):
         with self.assertRaises(FileNotFoundError):
             self.invoke("test")
+
+    def test_native_prerequisites(self):
+        producer = self.root / "producer"
+        producer.mkdir()
+        prefix = self.root / "prepared packages"
+        (producer / "CMakeCache.txt").write_text(
+            f"VCPKG_INSTALLED_DIR:PATH={prefix.as_posix()}\nVCPKG_TARGET_TRIPLET:STRING=x64-windows\n",
+            encoding="utf-8")
+        commands = self.invoke("build")
+        native = prefix / "x64-windows"
+        for call in commands[:2]:
+            self.assertTrue(any(str(argument).startswith("-DCMAKE_PREFIX_PATH=") and native.as_posix() in str(argument)
+                                for argument in call.args[0]))
+        self.assertIn(str(native / "bin"), commands[-1].kwargs["env"]["PATH"].split(verify_sdk.os.pathsep))
+
+    def test_debug_prerequisites(self):
+        for system, names, variable in (("Windows", ("debug/bin", "bin"), "PATH"),
+                                        ("Linux", ("debug/lib", "debug/lib64", "lib", "lib64"), "LD_LIBRARY_PATH")):
+            with self.subTest(system=system):
+                self.metadata.update(system=system, configuration="Debug")
+                self.write_package()
+                producer = self.root / "producer"
+                producer.mkdir(exist_ok=True)
+                native = self.root / "native prerequisites"
+                (producer / "CMakeCache.txt").write_text(f"CMAKE_PREFIX_PATH:STRING={native.as_posix()}\n", encoding="utf-8")
+                commands = self.invoke("build")
+                paths = commands[-1].kwargs["env"][variable].split(verify_sdk.os.pathsep)
+                expected = [str(native / name) for name in names]
+                self.assertEqual([path for path in paths if path in expected], expected)
+                import shutil
+                shutil.rmtree(self.root / "consumer-relocated-sdk")
+                shutil.rmtree(self.root / "consumer-standalone-source")
 
 
 class ConfigureMatrixTests(unittest.TestCase):
@@ -378,6 +423,23 @@ class ConfigureMatrixTests(unittest.TestCase):
 
 
 class PackageTests(unittest.TestCase):
+    def test_rejects_licensed_components(self):
+        for name in ("generation", "magic", "storytelling", "living_world"):
+            with self.subTest(component=name):
+                metadata = {**self.metadata, "component_versions": {**self.metadata["component_versions"], name: "4.1.0"}}
+                with self.assertRaisesRegex(ValueError, "licensed components"):
+                    package.check_contents(self.stage, metadata)
+
+    def test_rejects_undeclared_licensed_files(self):
+        for name in ("include/cheryl/magic.h", "include/cheryl/generation/cave.h", "lib/libcheryl-storytelling.so"):
+            with self.subTest(file=name):
+                path = self.stage / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("licensed")
+                with self.assertRaisesRegex(ValueError, "licensed (headers|library)"):
+                    package.check_contents(self.stage, self.metadata)
+                path.unlink()
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -513,12 +575,13 @@ class PackageTests(unittest.TestCase):
             package.check_contents(self.stage, metadata)
 
     def test_shared_runtime_hints(self):
-        metadata = {**self.metadata, "linkage": "shared", "component_versions": {"engine": "4.0.0", "opengl": "2.0.0"},
+        metadata = {**self.metadata, "linkage": "shared", "component_versions": {
+            "engine": "4.0.0", "console": "4.1.0", "opengl": "2.0.0"},
                     "shared_runtime_dependencies": [
             {"dependency": "harfbuzz::harfbuzz", "deployment": "system"},
             {"dependency": "glfw", "sdk_target": "Cheryl::Dependency_glfw", "deployment": "system"}]}
         exports = self.stage / "lib/cmake/Cheryl/CherylTargets-release.cmake"
-        exports.write_text('  IMPORTED_LINK_DEPENDENT_LIBRARIES_RELEASE "harfbuzz::harfbuzz;Cheryl::Dependency_glfw;Cheryl::OpenGL"\n',
+        exports.write_text('  IMPORTED_LINK_DEPENDENT_LIBRARIES_RELEASE "harfbuzz::harfbuzz;Cheryl::Dependency_glfw;Cheryl::OpenGL;Cheryl::Console"\n',
                            encoding="utf-8")
         package.check_contents(self.stage, metadata)
         for target in ("ICU::uc", "spdlog::spdlog", "undeclared_runtime", "Cheryl::Workers"):
@@ -589,56 +652,47 @@ class PackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "embedded private dependency"):
                 package.check_runtime_imports(self.stage, metadata)
 
-    def test_native_dll_closure(self):
+    def test_external_native_dll(self):
         directory = self.stage / "bin"
         directory.mkdir()
-        for name in ("freetype.dll", "png.dll", "obsolete-icu78.dll"):
-            (directory / name).write_bytes(b"fixture")
+        (directory / "cheryl-engine.dll").write_bytes(b"Engine")
         metadata = {**self.metadata, "system": "Windows", "shared_runtime_dependencies": [
             {"dependency": "freetype", "consumer": "engine", "artifact": "freetype.dll",
-             "runtime_name": "freetype.dll", "deployment": "sdk"}]}
-        with patch.object(package, "runtime_imports", side_effect=lambda library, system:
-                          ["png.dll", "KERNEL32.dll"] if library.name == "freetype.dll" else ["KERNEL32.dll"]):
-            package.shared_runtime_closure(self.stage, metadata)
-        records = metadata["shared_runtime_dependencies"]
-        self.assertEqual([record["artifact"] for record in records], ["freetype.dll", "png.dll"])
-        self.assertEqual(records[1]["consumer_artifact"], "freetype.dll")
-        with patch.object(package, "runtime_imports", return_value=[]), \
-             self.assertRaisesRegex(ValueError, "undeclared shared runtime: obsolete-icu78.dll"):
+             "runtime_name": "freetype.dll", "deployment": "external"}]}
+        with patch.object(package, "runtime_imports", return_value=["FREETYPE.DLL", "KERNEL32.dll"]):
+            evidence = package.check_runtime_imports(self.stage, metadata)
+        self.assertEqual(evidence[0]["binary"], "cheryl-engine.dll")
+        (directory / "FREETYPE.DLL").write_bytes(b"unwanted bundled prerequisite")
+        with self.assertRaisesRegex(ValueError, "bundles a declared external"):
             package.check_runtime_imports(self.stage, metadata)
 
-    def test_linux_native_closure(self):
+    def test_lean_sdk_runtimes(self):
         imports = {
             "libcheryl-engine.so.4": ["libfreetype.so.6", "libdw.so.1", "libstdc++.so.6", "libGL.so.1", "libudev.so.1"],
-            "libfreetype.so.6": ["libbrotlidec.so.1", "libc.so.6"],
-            "libbrotlidec.so.1": ["libbrotlicommon.so.1", "libc.so.6"],
-            "libbrotlicommon.so.1": ["libc.so.6"],
-            "libdw.so.1": ["libelf.so.1", "libz.so.1", "libc.so.6"],
-            "libelf.so.1": ["libz.so.1", "libc.so.6"],
-            "libz.so.1": ["libc.so.6"],
+            "libtgui.so.1": ["libcheryl-engine.so.4", "libc.so.6"],
         }
         for name in imports:
             (self.stage / "lib" / name).write_bytes(b"runtime fixture")
         metadata = {**self.metadata, "shared_runtime_dependencies": [
             {"dependency": "freetype", "consumer": "engine", "artifact": "libfreetype.so.6",
-             "runtime_name": "libfreetype.so.6", "deployment": "sdk"}]}
+             "runtime_name": "libfreetype.so.6", "deployment": "external"},
+            {"dependency": "dw", "consumer": "engine", "artifact": "libdw.so.1", "deployment": "external"},
+            {"dependency": "tgui", "consumer": "adapter", "artifact": "libtgui.so.1", "deployment": "sdk"}]}
+        package.check_contents(self.stage, metadata)
         with patch.object(package, "runtime_imports", side_effect=lambda path, system: imports[path.name]):
-            package.shared_runtime_closure(self.stage, metadata)
             evidence = package.check_runtime_imports(self.stage, metadata)
-        records = metadata["shared_runtime_dependencies"]
-        self.assertEqual({entry["artifact"] for entry in records}, set(imports) - {"libcheryl-engine.so.4"})
         self.assertEqual(len(evidence), len(imports))
-        self.assertEqual(next(entry for entry in records if entry["artifact"] == "libelf.so.1")["consumer_artifact"], "libdw.so.1")
+        self.assertEqual(len(metadata["shared_runtime_dependencies"]), 3)
+        self.assertFalse((self.stage / "lib/libfreetype.so.6").exists())
 
-    def test_missing_native_closure(self):
+    def test_undeclared_native_runtime(self):
         library = self.stage / "lib/libcheryl-engine.so.4"
         library.write_bytes(b"Engine")
         (self.stage / "lib/libdw.so.1").write_bytes(b"diagnostics")
         metadata = {**self.metadata, "shared_runtime_dependencies": []}
-        with patch.object(package, "runtime_imports", side_effect=lambda path, system:
-                          ["libdw.so.1"] if path == library else ["libelf.so.1"]):
-            with self.assertRaisesRegex(ValueError, "missing a required shared runtime: libdw.so.1: libelf.so.1"):
-                package.shared_runtime_closure(self.stage, metadata)
+        with patch.object(package, "runtime_imports", return_value=["libdw.so.1"]):
+            with self.assertRaisesRegex(ValueError, "without a shared declaration"):
+                package.check_runtime_imports(self.stage, metadata)
         with patch.object(package, "runtime_imports", return_value=["libpng16.so.16"]):
             with self.assertRaisesRegex(ValueError, "missing a required shared runtime"):
                 package.check_runtime_imports(self.stage, metadata)
@@ -663,6 +717,11 @@ class PackageTests(unittest.TestCase):
             {"dependency": "freetype", "artifact": "libfreetype.so.6", "deployment": "system"}]}
         with self.assertRaisesRegex(ValueError, "leaves a non-system shared runtime external"):
             package.check_contents(self.stage, metadata)
+        metadata["shared_runtime_dependencies"][0]["deployment"] = "external"
+        package.check_contents(self.stage, metadata)
+        (self.stage / "lib/libfreetype.so.6").write_bytes(b"accidentally bundled native runtime")
+        with self.assertRaisesRegex(ValueError, "bundles a declared external"):
+            package.check_contents(self.stage, metadata)
 
     def test_sdk_names(self):
         for system in ("Linux", "Windows"):
@@ -685,6 +744,9 @@ class PackageTests(unittest.TestCase):
             evidence = package.shared_runtime_evidence(build, metadata)
         self.assertEqual(evidence[0]["runtime_name"], "libnative.so.2")
         self.assertNotIn(str(build), json.dumps(evidence))
+        metadata["shared_runtime_dependencies"][0]["deployment"] = "external"
+        with self.assertRaisesRegex(ValueError, "deployment differs from its producer"):
+            package.shared_runtime_evidence(build, metadata)
         metadata["shared_runtime_dependencies"][0]["consumer"] = "another"
         with self.assertRaisesRegex(ValueError, "does not match"):
             package.shared_runtime_evidence(build, metadata)

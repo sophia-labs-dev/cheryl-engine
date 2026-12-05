@@ -474,7 +474,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(result["missing_ids"], [1])
 
     def test_pages(self):
-        api = cleanup.GitHubApi("cppcooper/cheryl-engine", "fixture-token")
+        api = cleanup.GitHubApi("sophia-labs-dev/cheryl-engine", "fixture-token")
         first = [{"id": identifier} for identifier in range(100)]
         last = [{"id": 100}]
         api.request = Mock(side_effect=[{"actions_caches": first}, {"actions_caches": last}])
@@ -485,7 +485,7 @@ class ApiTests(unittest.TestCase):
         ])
 
     def test_http_missing(self):
-        api = cleanup.GitHubApi("cppcooper/cheryl-engine", "fixture-token")
+        api = cleanup.GitHubApi("sophia-labs-dev/cheryl-engine", "fixture-token")
         error = HTTPError("https://api.github.com", 404, "Not Found", {}, io.BytesIO())
         self.addCleanup(error.close)
         api.opener = Mock()

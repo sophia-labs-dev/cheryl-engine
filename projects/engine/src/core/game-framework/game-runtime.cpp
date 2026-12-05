@@ -4,6 +4,7 @@
 
 #include <core/controls/input-accumulator.h>
 #include <core/controls/input-interface.h>
+#include "../controls/gameplay-mailbox-internal.h"
 #include <core/display/window-interface.h>
 #include <core/engine/engine-context.h>
 #include "../engine/view-state-internal.h"
@@ -29,6 +30,92 @@
 
 namespace CE::Runtime {
     namespace {
+        class PresentationState final {
+            using Clock = ::CE::Input::ObservationClock;
+            ::CE::Game::PresentationOptions options_;
+            ::CE::Input::Accumulator input_;
+            std::vector<std::shared_ptr<const ::CE::Input::PollSnapshot>> polls_;
+            std::size_t records_ = 0;
+            Clock::time_point next_update_;
+            Clock::time_point previous_update_;
+            Clock::time_point next_poll_ = Clock::time_point::min();
+            ::CE::Input::ObservationClock::duration polling_spacing_;
+
+        public:
+            struct Update {
+                std::vector<std::shared_ptr<const ::CE::Input::PollSnapshot>> polls;
+                bool admitted = true;
+            };
+            ::CE::Rendering::Frame frame;
+            ::CE::Game::PresentationFeedback feedback;
+            bool prepared = false;
+
+            PresentationState(
+                ::CE::Game::PresentationOptions options,
+                std::shared_ptr<const ::CE::Input::Actions::Snapshot> baseline,
+                Clock::time_point now,
+                Clock::duration polling_spacing
+            )
+            : options_(options),
+              input_(std::move(baseline), now),
+              next_update_(now),
+              previous_update_(now),
+              polling_spacing_(polling_spacing) {}
+
+            [[nodiscard]] bool poll_due(Clock::time_point now) const { return now >= next_poll_; }
+            [[nodiscard]] Clock::time_point next_poll() const { return next_poll_; }
+            [[nodiscard]] Clock::time_point next_update() const { return next_update_; }
+            void append(std::shared_ptr<const ::CE::Input::PollSnapshot> poll, Clock::time_point completed_at) {
+                records_ += poll->records.size();
+                polls_.push_back(std::move(poll));
+                next_poll_ =
+                    completed_at > Clock::time_point::max() - polling_spacing_ ? Clock::time_point::max() : completed_at + polling_spacing_;
+            }
+            [[nodiscard]] bool update_due(Clock::time_point now) const {
+                return now >= next_update_ || polls_.size() >= options_.gameplay_capacity || records_ >= options_.record_capacity;
+            }
+            Update update(::CE::Game::AbstractGame& game, const WindowState& window, const std::stop_source& stop) {
+                const auto now = Clock::now();
+                Update result{std::exchange(polls_, {}), true};
+                records_ = 0;
+                auto input = input_.consume_polls(now, result.polls);
+                result.admitted =
+                    game.update_presentation({input, window, std::chrono::duration<double>(now - previous_update_).count(), stop});
+                previous_update_ = now;
+                next_update_ = now > Clock::time_point::max() - options_.interval ? Clock::time_point::max() : now + options_.interval;
+                if (!stop.stop_requested()) {
+                    frame.recycle();
+                    ::CE::Rendering::FrameWriter writer(frame);
+                    feedback.revision = game.prepare_presentation_frame(writer);
+                    feedback.prepared_at = Clock::now();
+                    prepared = true;
+                }
+                return result;
+            }
+            void render(
+                ::CE::Rendering::Renderer& renderer,
+                ::CE::Rendering::PresentationSurface& surface,
+                const ::CE::Rendering::Frame* world
+            ) {
+                feedback.world_present = world != nullptr;
+                feedback.render_started = Clock::now();
+                renderer.clear();
+                if (world)
+                    renderer.render(*world);
+                feedback.world_render_finished = Clock::now();
+                renderer.render(frame);
+                feedback.ui_render_finished = Clock::now();
+                surface.present();
+                feedback.presented_at = Clock::now();
+            }
+        };
+
+        void validate_presentation(const ::CE::Game::PresentationOptions& options) {
+            if (options.enabled && (options.interval <= ::CE::Input::ObservationClock::duration::zero() || !options.gameplay_capacity ||
+                                    !options.record_capacity))
+                throw ::CE::Exceptions::invalid_args(CE_HERE, "Presentation requires positive interval and input capacities");
+        }
+
         const char* shutdown_cause_name(ShutdownCause cause) noexcept {
             switch (cause) {
                 case ShutdownCause::None: return "none";
@@ -74,11 +161,14 @@ namespace CE::Runtime {
         const ::CE::Runtime::Simulation::TimingOptions timing,
         const ::CE::Runtime::FramePacingOptions frame_pacing
     )
-    : engine_(engine), game_(game), mode_(mode), polling_(polling), timing_(timing), frame_pacing_(frame_pacing) {
+    : engine_(engine), game_(game), mode_(mode), polling_(polling), settings_(frame_pacing, timing, [weak = std::weak_ptr(scheduler_)] {
+          if (const auto scheduler = weak.lock()) {
+              std::lock_guard lock(scheduler->mutex);
+              scheduler->wake.notify_all();
+          }
+      }) {
         // Reject an invalid policy before starting any platform or game resources.
         (void)Input::PollingBacklog(polling_);
-        (void)::CE::Runtime::Simulation::Scheduler(timing_);
-        static_cast<void>(FramePacer(frame_pacing_));
         if (mode_ != RunMode::Sequential && mode_ != RunMode::Concurrent)
             throw ::CE::Exceptions::invalid_args(CE_HERE, "Unknown game runtime mode");
         pressure_state_ = std::make_shared<Detail::RuntimePressureState>();
@@ -91,6 +181,7 @@ namespace CE::Runtime {
     }
 
     GameRuntime::~GameRuntime() {
+        settings_.close();
         pressure_state_->close();
         lifecycle_.close();
     }
@@ -114,7 +205,7 @@ namespace CE::Runtime {
             CE_LOG_INFO(
                 ::CE::Logging::Categories::engine,
                 "subsystem=runtime domain={} context={} operation=session_begin mode={} timing={} polling={} capacity={}",
-                diagnostics_.domain, engine_.diagnostic_id(), static_cast<int>(mode_), static_cast<int>(timing_.mode),
+                diagnostics_.domain, engine_.diagnostic_id(), static_cast<int>(mode_), static_cast<int>(settings_.snapshot().timing.mode),
                 static_cast<int>(polling_.policy), polling_.capacity
             );
             if (mode_ == RunMode::Sequential)
@@ -122,6 +213,7 @@ namespace CE::Runtime {
             else
                 run_concurrent();
         } catch (...) {
+            settings_.close();
             if (!admitted)
                 shutdown_->close();
             stop();
@@ -136,6 +228,7 @@ namespace CE::Runtime {
             throw;
         }
         stop();
+        settings_.close();
         report_session(false);
         run_finished_.store(true, std::memory_order_release);
         pressure_state_->close();
@@ -214,6 +307,12 @@ namespace CE::Runtime {
             diagnostics_.dropped_nanoseconds, diagnostics_.peak_polls, diagnostics_.resizes, diagnostics_.input_records,
             diagnostics_.focus_changes, diagnostics_.backpressure
         );
+        if (diagnostics_.presentation_updates)
+            CE_LOG_INFO(
+                ::CE::Logging::Categories::engine,
+                "subsystem=runtime domain={} operation=presentation_summary updates={} input_resets={} input_overflows={}",
+                diagnostics_.domain, diagnostics_.presentation_updates, diagnostics_.input_resets, diagnostics_.input_overflows
+            );
         if (diagnostics_.dropped_batches >= 2)
             CE_LOG_WARN(
                 ::CE::Logging::Categories::engine,
@@ -337,6 +436,7 @@ namespace CE::Runtime {
     }
 
     void GameRuntime::publish_shutdown_starting(std::exception_ptr failure) noexcept {
+        settings_.close();
         shutdown_->force(
             failure                         ? ShutdownCause::Failure
             : stop_source_.stop_requested() ? ShutdownCause::StopRequested
@@ -447,6 +547,9 @@ namespace CE::Runtime {
         auto& renderer = engine_.renderer();
         auto& input = engine_.input();
         ::CE::Rendering::Frame frame;
+        ::CE::Game::PresentationOptions presentation_options;
+        std::unique_ptr<PresentationState> presentation;
+        std::unique_ptr<::CE::Input::Detail::GameplayMailbox> gameplay;
         bool renderer_started = false;
         bool input_started = false;
         bool game_started = false;
@@ -455,6 +558,9 @@ namespace CE::Runtime {
         std::exception_ptr failure;
 
         try {
+            phase_ = "presentation_configuration";
+            presentation_options = game_.presentation_options();
+            validate_presentation(presentation_options);
             phase_ = "window_selection";
             auto& window = engine_.window();
             renderer_started = true;
@@ -516,19 +622,33 @@ namespace CE::Runtime {
             const auto started_at = ::CE::Runtime::Simulation::Clock::now();
             ::CE::Input::Accumulator accumulator(previous_poll, started_at);
             Input::PollingBacklog backlog(polling_);
-            ::CE::Runtime::Simulation::Scheduler timing(timing_, started_at);
-            FramePacer pacing(frame_pacing_);
+            if (presentation_options.enabled) {
+                presentation = std::make_unique<PresentationState>(presentation_options, previous_poll, started_at, polling_.spacing);
+                gameplay = std::make_unique<::CE::Input::Detail::GameplayMailbox>(
+                    presentation_options.gameplay_capacity, presentation_options.record_capacity,
+                    presentation_options.quarantine_absolute_axes
+                );
+            }
+            const auto initial_settings = settings_.snapshot();
+            ::CE::Runtime::Simulation::Scheduler timing(initial_settings.timing, started_at);
+            auto timing_revision = initial_settings.timing_revision;
+            FramePacer pacing(initial_settings.frame_pacing);
+            auto frame_pacing_revision = initial_settings.frame_pacing_revision;
             bool published = false;
 
             while (!stop_source_.stop_requested()) {
                 phase_ = "platform_dispatch";
-                engine_.platform_dispatcher().drain(engine_);
+                if (presentation)
+                    engine_.platform_dispatcher().drain(engine_, 1);
+                else
+                    engine_.platform_dispatcher().drain(engine_);
                 process_shutdown();
                 if (stop_source_.stop_requested())
                     break;
                 // Sequential execution cannot poll during update(), but spacing
                 // still applies. A delayed poll never delays simulation or rendering.
-                if (backlog.poll_due(::CE::Input::ObservationClock::now())) {
+                if (presentation ? presentation->poll_due(::CE::Input::ObservationClock::now())
+                                 : backlog.poll_due(::CE::Input::ObservationClock::now())) {
                     phase_ = "input_poll";
                     input.poll();
                     ++diagnostics_.polls;
@@ -538,12 +658,32 @@ namespace CE::Runtime {
                         break;
                     auto completed = input.poll_snapshot();
                     observe_input(completed);
-                    backlog.complete(std::move(completed), ::CE::Input::ObservationClock::now());
-                    diagnostics_.peak_polls = std::max<std::uint64_t>(diagnostics_.peak_polls, backlog.completed_polls());
+                    if (presentation)
+                        presentation->append(std::move(completed), ::CE::Input::ObservationClock::now());
+                    else {
+                        backlog.complete(std::move(completed), ::CE::Input::ObservationClock::now());
+                        diagnostics_.peak_polls = std::max<std::uint64_t>(diagnostics_.peak_polls, backlog.completed_polls());
+                    }
                 }
                 if (stop_source_.stop_requested())
                     break;
                 selected_window = select_window();
+                if (presentation && presentation->update_due(::CE::Input::ObservationClock::now())) {
+                    phase_ = "presentation_update";
+                    auto updated_ui = presentation->update(game_, selected_window, stop_source_);
+                    ++diagnostics_.presentation_updates;
+                    gameplay->append(updated_ui.polls, updated_ui.admitted);
+                    diagnostics_.input_resets = gameplay->resets();
+                    diagnostics_.input_overflows = gameplay->overflows();
+                    diagnostics_.peak_polls = std::max<std::uint64_t>(diagnostics_.peak_polls, gameplay->size());
+                }
+                if (stop_source_.stop_requested())
+                    break;
+                const auto requested_timing = settings_.snapshot();
+                if (requested_timing.timing_revision != timing_revision) {
+                    timing = Simulation::Scheduler(requested_timing.timing, Simulation::Clock::now());
+                    timing_revision = requested_timing.timing_revision;
+                }
                 const auto batch = timing.advance(::CE::Runtime::Simulation::Clock::now());
                 observe_timing(batch);
                 observe_platform(false);
@@ -555,7 +695,18 @@ namespace CE::Runtime {
                     simulation_dispatcher_.drain();
                     if (stop_source_.stop_requested())
                         break;
-                    auto state = accumulator.consume_polls(::CE::Input::ObservationClock::now(), backlog.consume());
+                    const auto consumed_at = ::CE::Input::ObservationClock::now();
+                    std::uint64_t input_reset_epoch = 0;
+                    std::vector<std::shared_ptr<const Input::PollSnapshot>> polls;
+                    if (gameplay) {
+                        auto delivered = gameplay->consume();
+                        input_reset_epoch = delivered.reset_epoch;
+                        if (delivered.reset_baseline)
+                            accumulator.reset(std::move(delivered.reset_baseline), consumed_at);
+                        polls = std::move(delivered.polls);
+                    } else
+                        polls = backlog.consume();
+                    auto state = accumulator.consume_polls(consumed_at, std::move(polls));
                     const auto& step = batch.steps[i];
                     const auto dropped = i + 1 == batch.steps.size() ? std::chrono::duration<double>(batch.dropped).count() : 0.0;
                     select_simulation_view(selected_window);
@@ -569,15 +720,15 @@ namespace CE::Runtime {
                     ++diagnostics_.updates;
                     game_.update(
                         ::CE::Game::TickContext{
-                            std::chrono::duration<double>(step.delta).count(), state, selected_window.framebuffer_size,
-                            step.kind, dropped, selected_window.logical_size, stop_source_
+                            std::chrono::duration<double>(step.delta).count(), state, selected_window.framebuffer_size, step.kind, dropped,
+                            selected_window.logical_size, stop_source_, input_reset_epoch
                         }
                     );
                     updated = true;
                     if (stop_source_.stop_requested())
                         break;
                 }
-                if (!stop_source_.stop_requested()) {
+                if (!stop_source_.stop_requested() && !presentation) {
                     phase_ = "platform_dispatch";
                     engine_.platform_dispatcher().drain(engine_);
                 }
@@ -592,25 +743,45 @@ namespace CE::Runtime {
                     published = true;
                     ++diagnostics_.published;
                 }
-                if (published && pacing.due(FramePacer::Clock::now()) && window_selection_current(selected_window)) {
+                const auto requested_pacing = settings_.snapshot();
+                if (requested_pacing.frame_pacing_revision != frame_pacing_revision) {
+                    pacing = FramePacer(requested_pacing.frame_pacing);
+                    frame_pacing_revision = requested_pacing.frame_pacing_revision;
+                }
+                if ((published || (presentation && presentation->prepared)) && pacing.due(FramePacer::Clock::now()) &&
+                    window_selection_current(selected_window) && selected_window.framebuffer_size.width > 0 &&
+                    selected_window.framebuffer_size.height > 0) {
                     phase_ = "render_present";
                     pacing.frame_started(FramePacer::Clock::now());
-                    renderer.clear();
-                    renderer.render(frame);
-                    engine_.surface().present();
+                    if (presentation)
+                        presentation->render(renderer, engine_.surface(), published ? &frame : nullptr);
+                    else {
+                        renderer.clear();
+                        renderer.render(frame);
+                        engine_.surface().present();
+                    }
                     ++diagnostics_.rendered;
+                    if (presentation) {
+                        phase_ = "presentation_feedback";
+                        game_.presentation_feedback(presentation->feedback);
+                    }
                 }
                 phase_ = "platform_maintenance";
                 Detail::RuntimeServicesAccess::maintenance(engine_.services_, MaintenanceReason::Running);
                 std::unique_lock lock(scheduler_->mutex);
                 const auto now = FramePacer::Clock::now();
-                const auto render_deadline = published && !pacing.due(now) ? pacing.next_frame_at() : FramePacer::Clock::time_point::max();
+                const auto render_deadline = (published || (presentation && presentation->prepared)) && !pacing.due(now)
+                                                 ? pacing.next_frame_at()
+                                                 : FramePacer::Clock::time_point::max();
+                const auto poll_deadline = presentation ? presentation->next_poll() : backlog.next_poll_at();
+                const auto presentation_deadline = presentation ? presentation->next_update() : FramePacer::Clock::time_point::max();
                 const auto deadline = std::min(
-                    {timing.next_update_at(), backlog.next_poll_at(),
-                     render_deadline, now + resource_maintenance_interval}
+                    {timing.next_update_at(), poll_deadline, presentation_deadline, render_deadline, now + resource_maintenance_interval}
                 );
                 scheduler_->wake.wait_until(lock, deadline, [&] {
-                    return stop_source_.stop_requested() || engine_.platform_dispatcher().has_pending() || shutdown_->has_pending();
+                    const auto requested = settings_.snapshot();
+                    return stop_source_.stop_requested() || engine_.platform_dispatcher().has_pending() || shutdown_->has_pending() ||
+                           requested.timing_revision != timing_revision || requested.frame_pacing_revision != frame_pacing_revision;
                 });
             }
         } catch (...) {
@@ -637,6 +808,8 @@ namespace CE::Runtime {
         finish("close platform dispatcher", [this] { engine_.platform_dispatcher().close(); });
         // Frames and game dependencies remain alive through accepted CPU work.
         finish("recycle frame", [&frame] { frame.recycle(); });
+        if (presentation)
+            finish("recycle presentation frame", [&] { presentation->frame.recycle(); });
         if (game_started)
             finish("game platform deinit", [this] { game_.deinit_platform(); });
         finish("final platform maintenance", [this] {
@@ -724,6 +897,9 @@ namespace CE::Runtime {
         auto& input = engine_.input();
         std::array<Slot, 3> slots;
         Handoff handoff{Input::PollingBacklog(polling_)};
+        ::CE::Game::PresentationOptions presentation_options;
+        std::unique_ptr<PresentationState> presentation;
+        std::unique_ptr<::CE::Input::Detail::GameplayMailbox> gameplay;
         std::thread worker;
         bool renderer_started = false;
         bool input_started = false;
@@ -732,6 +908,9 @@ namespace CE::Runtime {
         std::exception_ptr failure;
 
         try {
+            phase_ = "presentation_configuration";
+            presentation_options = game_.presentation_options();
+            validate_presentation(presentation_options);
             phase_ = "window_selection";
             auto& window = engine_.window();
             renderer_started = true;
@@ -780,6 +959,15 @@ namespace CE::Runtime {
                 }
             });
             handoff.window = selected_window;
+            if (presentation_options.enabled) {
+                presentation = std::make_unique<PresentationState>(
+                    presentation_options, previous_poll, ::CE::Input::ObservationClock::now(), polling_.spacing
+                );
+                gameplay = std::make_unique<::CE::Input::Detail::GameplayMailbox>(
+                    presentation_options.gameplay_capacity, presentation_options.record_capacity,
+                    presentation_options.quarantine_absolute_axes
+                );
+            }
 
             // The worker owns simulation and its clock; the calling thread alone
             // touches the window, input adapter, renderer, and presentation surface.
@@ -808,15 +996,26 @@ namespace CE::Runtime {
                     }
                     const auto started_at = ::CE::Runtime::Simulation::Clock::now();
                     ::CE::Input::Accumulator accumulator(previous_poll, started_at);
-                    ::CE::Runtime::Simulation::Scheduler timing(timing_, started_at);
+                    const auto initial_settings = settings_.snapshot();
+                    ::CE::Runtime::Simulation::Scheduler timing(initial_settings.timing, started_at);
+                    auto timing_revision = initial_settings.timing_revision;
                     std::vector<std::shared_ptr<const Input::PollSnapshot>> polls;
                     while (!stop_source_.stop_requested()) {
+                        const auto requested_timing = settings_.snapshot();
+                        if (requested_timing.timing_revision != timing_revision) {
+                            timing = Simulation::Scheduler(requested_timing.timing, Simulation::Clock::now());
+                            timing_revision = requested_timing.timing_revision;
+                        }
                         {
                             std::unique_lock lock(scheduler_->mutex);
-                            scheduler_->wake.wait_until(lock, timing.next_update_at(), [&] { return stop_source_.stop_requested(); });
+                            scheduler_->wake.wait_until(lock, timing.next_update_at(), [&] {
+                                return stop_source_.stop_requested() || settings_.snapshot().timing_revision != timing_revision;
+                            });
                             if (stop_source_.stop_requested())
                                 break;
                         }
+                        if (settings_.snapshot().timing_revision != timing_revision)
+                            continue;
                         const auto batch = timing.advance(::CE::Runtime::Simulation::Clock::now());
                         observe_timing(batch);
                         bool updated = false;
@@ -829,13 +1028,23 @@ namespace CE::Runtime {
                                 break;
                             WindowState selected;
                             ::CE::Input::ObservationClock::time_point consumed_at;
+                            std::uint64_t input_reset_epoch = 0;
+                            std::shared_ptr<const Input::Actions::Snapshot> reset_baseline;
                             {
                                 std::lock_guard lock(scheduler_->mutex);
-                                polls = handoff.backlog.consume();
+                                if (gameplay) {
+                                    auto delivered = gameplay->consume();
+                                    polls = std::move(delivered.polls);
+                                    reset_baseline = std::move(delivered.reset_baseline);
+                                    input_reset_epoch = delivered.reset_epoch;
+                                } else
+                                    polls = handoff.backlog.consume();
                                 selected = handoff.window;
                                 consumed_at = ::CE::Input::ObservationClock::now();
                             }
                             scheduler_->wake.notify_all();
+                            if (reset_baseline)
+                                accumulator.reset(std::move(reset_baseline), consumed_at);
                             auto state = accumulator.consume_polls(consumed_at, std::move(polls));
                             const auto& step = batch.steps[i];
                             const auto dropped = i + 1 == batch.steps.size() ? std::chrono::duration<double>(batch.dropped).count() : 0.0;
@@ -851,8 +1060,7 @@ namespace CE::Runtime {
                             game_.update(
                                 ::CE::Game::TickContext{
                                     std::chrono::duration<double>(step.delta).count(), state, selected.framebuffer_size, step.kind, dropped,
-                                    selected.logical_size,
-                                    stop_source_
+                                    selected.logical_size, stop_source_, input_reset_epoch
                                 }
                             );
                             polls = {};
@@ -906,6 +1114,7 @@ namespace CE::Runtime {
                     }
                     shutdown_->force(ShutdownCause::Failure);
                 }
+                settings_.close();
                 // Release unexecuted simulation captures on their owner while
                 // game/resources still exist, before publishing worker_done.
                 const auto finish_simulation = [&](const char* phase, auto&& operation) {
@@ -942,6 +1151,10 @@ namespace CE::Runtime {
             if (!worker.joinable())
                 throw ::CE::Exceptions::failed_operation(CE_HERE, "Simulation thread factory returned no thread");
 
+            const auto initial_settings = settings_.snapshot();
+            FramePacer pacing(initial_settings.frame_pacing);
+            auto frame_pacing_revision = initial_settings.frame_pacing_revision;
+
             // Keep platform-dependent bootstrap requests moving while the worker
             // establishes its baseline. Never publish or invoke under the lock.
             for (;;) {
@@ -950,7 +1163,53 @@ namespace CE::Runtime {
                     if (handoff.simulation_ready || handoff.worker_done || stop_source_.stop_requested())
                         break;
                 }
-                pump_shutdown_requests(failure);
+                if (presentation) {
+                    if (presentation->poll_due(::CE::Input::ObservationClock::now())) {
+                        phase_ = "presentation_bootstrap_input";
+                        input.poll();
+                        ++diagnostics_.polls;
+                        window.check_native_failure();
+                        process_shutdown();
+                        if (stop_source_.stop_requested())
+                            break;
+                        auto completed = input.poll_snapshot();
+                        observe_input(completed);
+                        presentation->append(std::move(completed), ::CE::Input::ObservationClock::now());
+                    }
+                    selected_window = select_window();
+                    {
+                        std::lock_guard lock(scheduler_->mutex);
+                        handoff.window = selected_window;
+                    }
+                    if (presentation->update_due(::CE::Input::ObservationClock::now())) {
+                        phase_ = "presentation_bootstrap_update";
+                        auto updated_ui = presentation->update(game_, selected_window, stop_source_);
+                        ++diagnostics_.presentation_updates;
+                        {
+                            std::lock_guard lock(scheduler_->mutex);
+                            gameplay->append(updated_ui.polls, updated_ui.admitted);
+                            diagnostics_.input_resets = gameplay->resets();
+                            diagnostics_.input_overflows = gameplay->overflows();
+                            diagnostics_.peak_polls = std::max<std::uint64_t>(diagnostics_.peak_polls, gameplay->size());
+                        }
+                        const auto requested_pacing = settings_.snapshot();
+                        if (requested_pacing.frame_pacing_revision != frame_pacing_revision) {
+                            pacing = FramePacer(requested_pacing.frame_pacing);
+                            frame_pacing_revision = requested_pacing.frame_pacing_revision;
+                        }
+                        if (!stop_source_.stop_requested() && presentation->prepared && pacing.due(FramePacer::Clock::now()) &&
+                            selected_window.framebuffer_size.width > 0 && selected_window.framebuffer_size.height > 0 &&
+                            window_selection_current(selected_window)) {
+                            phase_ = "presentation_bootstrap_render";
+                            pacing.frame_started(FramePacer::Clock::now());
+                            presentation->render(renderer, engine_.surface(), nullptr);
+                            ++diagnostics_.rendered;
+                            phase_ = "presentation_feedback";
+                            game_.presentation_feedback(presentation->feedback);
+                        }
+                    }
+                }
+                pump_shutdown_requests(failure, presentation != nullptr);
                 if (failure) {
                     stop();
                     break;
@@ -975,12 +1234,14 @@ namespace CE::Runtime {
             scheduler_->wake.notify_all();
 
             std::optional<std::size_t> current_frame;
-            FramePacer pacing(frame_pacing_);
             // Full batches pause only polling. Rendering and recycling remain
             // available, and consumption wakes the platform to resume polling.
             while (!stop_source_.stop_requested()) {
                 phase_ = "platform_dispatch";
-                engine_.platform_dispatcher().drain(engine_);
+                if (presentation)
+                    engine_.platform_dispatcher().drain(engine_, 1);
+                else
+                    engine_.platform_dispatcher().drain(engine_);
                 process_shutdown();
                 if (stop_source_.stop_requested())
                     break;
@@ -990,8 +1251,9 @@ namespace CE::Runtime {
                     std::lock_guard lock(scheduler_->mutex);
                     if (handoff.worker_done)
                         break;
-                    poll_due = handoff.backlog.poll_due(::CE::Input::ObservationClock::now());
-                    pressure = !handoff.backlog.can_poll();
+                    poll_due = presentation ? presentation->poll_due(::CE::Input::ObservationClock::now())
+                                            : handoff.backlog.poll_due(::CE::Input::ObservationClock::now());
+                    pressure = !presentation && !handoff.backlog.can_poll();
                 }
 
                 observe_platform(pressure);
@@ -1016,12 +1278,31 @@ namespace CE::Runtime {
                     std::lock_guard lock(scheduler_->mutex);
                     // Transfer a completed poll with its coherent window selection.
                     // Unchanged polls still consume capacity.
-                    if (completed_poll) {
+                    if (completed_poll && !presentation) {
                         handoff.backlog.complete(std::move(completed_poll), ::CE::Input::ObservationClock::now());
                         diagnostics_.peak_polls = std::max<std::uint64_t>(diagnostics_.peak_polls, handoff.backlog.completed_polls());
                     }
                     handoff.window = selected_window;
                 }
+                if (presentation) {
+                    if (completed_poll)
+                        presentation->append(std::move(completed_poll), ::CE::Input::ObservationClock::now());
+                    if (presentation->update_due(::CE::Input::ObservationClock::now())) {
+                        phase_ = "presentation_update";
+                        auto updated_ui = presentation->update(game_, selected_window, stop_source_);
+                        ++diagnostics_.presentation_updates;
+                        {
+                            std::lock_guard lock(scheduler_->mutex);
+                            gameplay->append(updated_ui.polls, updated_ui.admitted);
+                            diagnostics_.input_resets = gameplay->resets();
+                            diagnostics_.input_overflows = gameplay->overflows();
+                            diagnostics_.peak_polls = std::max<std::uint64_t>(diagnostics_.peak_polls, gameplay->size());
+                        }
+                        scheduler_->wake.notify_all();
+                    }
+                }
+                if (stop_source_.stop_requested())
+                    break;
 
                 // Superseded frames still hold asset handles. Only this thread
                 // may recycle them, while the graphics context is current.
@@ -1039,6 +1320,11 @@ namespace CE::Runtime {
                     }
                 }
 
+                const auto requested_pacing = settings_.snapshot();
+                if (requested_pacing.frame_pacing_revision != frame_pacing_revision) {
+                    pacing = FramePacer(requested_pacing.frame_pacing);
+                    frame_pacing_revision = requested_pacing.frame_pacing_revision;
+                }
                 std::optional<std::size_t> ready;
                 {
                     std::lock_guard lock(scheduler_->mutex);
@@ -1057,13 +1343,23 @@ namespace CE::Runtime {
                     }
                     current_frame = ready;
                 }
-                if (current_frame && pacing.due(FramePacer::Clock::now()) && window_selection_current(selected_window)) {
+                if ((current_frame || (presentation && presentation->prepared)) && pacing.due(FramePacer::Clock::now()) &&
+                    window_selection_current(selected_window) && selected_window.framebuffer_size.width > 0 &&
+                    selected_window.framebuffer_size.height > 0) {
                     phase_ = "render_present";
                     pacing.frame_started(FramePacer::Clock::now());
-                    renderer.clear();
-                    renderer.render(slots[*current_frame].frame);
-                    engine_.surface().present();
+                    if (presentation)
+                        presentation->render(renderer, engine_.surface(), current_frame ? &slots[*current_frame].frame : nullptr);
+                    else {
+                        renderer.clear();
+                        renderer.render(slots[*current_frame].frame);
+                        engine_.surface().present();
+                    }
                     ++diagnostics_.rendered;
+                    if (presentation) {
+                        phase_ = "presentation_feedback";
+                        game_.presentation_feedback(presentation->feedback);
+                    }
                 }
                 // Retirement must progress even before the first frame, while
                 // input capacity is full, or while a slow update produces no frame.
@@ -1071,19 +1367,24 @@ namespace CE::Runtime {
                 Detail::RuntimeServicesAccess::maintenance(engine_.services_, MaintenanceReason::Running);
 
                 std::unique_lock lock(scheduler_->mutex);
-                const auto poll_deadline = handoff.backlog.next_poll_at();
+                const auto poll_deadline = presentation ? presentation->next_poll() : handoff.backlog.next_poll_at();
                 const auto now = FramePacer::Clock::now();
-                const auto render_deadline = (current_frame || handoff.ready) && !pacing.due(now)
-                    ? pacing.next_frame_at() : FramePacer::Clock::time_point::max();
-                const auto deadline = std::min({poll_deadline, render_deadline, now + resource_maintenance_interval});
+                const auto render_deadline =
+                    (current_frame || handoff.ready || (presentation && presentation->prepared)) && !pacing.due(now)
+                        ? pacing.next_frame_at()
+                        : FramePacer::Clock::time_point::max();
+                const auto presentation_deadline = presentation ? presentation->next_update() : FramePacer::Clock::time_point::max();
+                const auto deadline =
+                    std::min({poll_deadline, render_deadline, presentation_deadline, now + resource_maintenance_interval});
                 scheduler_->wake.wait_until(lock, deadline, [&] {
                     if (stop_source_.stop_requested() || handoff.worker_done ||
-                        (handoff.ready && pacing.due(FramePacer::Clock::now())) ||
-                        engine_.platform_dispatcher().has_pending() || shutdown_->has_pending())
+                        settings_.snapshot().frame_pacing_revision != frame_pacing_revision ||
+                        (handoff.ready && pacing.due(FramePacer::Clock::now())) || engine_.platform_dispatcher().has_pending() ||
+                        shutdown_->has_pending())
                         return true;
                     // Consumption can reopen capacity before spacing has elapsed.
                     // Recompute the deadline instead of waiting on the old full batch.
-                    if (handoff.backlog.next_poll_at() != poll_deadline)
+                    if (!presentation && handoff.backlog.next_poll_at() != poll_deadline)
                         return true;
                     for (const auto& slot : slots)
                         if (slot.state == SlotState::Retired)
@@ -1153,6 +1454,8 @@ namespace CE::Runtime {
         finish("close platform dispatcher", [this] { engine_.platform_dispatcher().close(); });
         for (auto& slot : slots)
             finish("recycle frame", [&slot] { slot.frame.recycle(); });
+        if (presentation)
+            finish("recycle presentation frame", [&] { presentation->frame.recycle(); });
         if (game_started)
             finish("game platform deinit", [this] { game_.deinit_platform(); });
         finish("final platform maintenance", [this] {
@@ -1205,9 +1508,12 @@ namespace CE::Runtime {
             std::rethrow_exception(failure);
     }
 
-    void GameRuntime::pump_shutdown_requests(std::exception_ptr& failure) {
+    void GameRuntime::pump_shutdown_requests(std::exception_ptr& failure, const bool bounded_dispatch) {
         try {
-            engine_.platform_dispatcher().drain(engine_);
+            if (bounded_dispatch)
+                engine_.platform_dispatcher().drain(engine_, 1);
+            else
+                engine_.platform_dispatcher().drain(engine_);
         } catch (...) {
             preserve_failure(failure, "shutdown platform dispatch", std::current_exception());
             // If dispatch itself fails, cancel rather than strand futures which

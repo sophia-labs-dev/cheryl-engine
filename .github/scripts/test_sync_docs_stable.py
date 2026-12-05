@@ -25,7 +25,7 @@ OLDER = "b" * 40
 NEWER = "c" * 40
 VALID_ENV = {
     "GITHUB_ACTIONS": "true",
-    "GITHUB_REPOSITORY": "cppcooper/cheryl-engine",
+    "GITHUB_REPOSITORY": "sophia-labs-dev/cheryl-engine",
     "GITHUB_EVENT_NAME": "push",
     "GITHUB_REF": "refs/heads/main",
     "GITHUB_SHA": CHECKED,
@@ -252,7 +252,7 @@ class StableTests(unittest.TestCase):
         client.request("PATCH", "git/refs/heads/stable", {"sha": CHECKED, "force": False})
         self.urlopen.assert_called_once()
         request = self.urlopen.call_args.args[0]
-        self.assertEqual(request.full_url, "https://api.github.com/repos/cppcooper/cheryl-engine/git/refs/heads/stable")
+        self.assertEqual(request.full_url, "https://api.github.com/repos/sophia-labs-dev/cheryl-engine/git/refs/heads/stable")
         self.assertEqual(request.get_method(), "PATCH")
         self.assertEqual(json.loads(request.data), {"sha": CHECKED, "force": False})
 

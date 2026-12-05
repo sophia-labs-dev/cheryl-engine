@@ -80,7 +80,8 @@ namespace CE::Rendering::Materials {
         SolidColor, ///< Colored triangles, projection only; no image parameter.
         TexturedColor, ///< Colored textured triangles, projection only, RGBA multiplication.
         Textured, ///< Uncolored textured triangles with projection/view/model/scale/alpha semantics.
-        TexturedStrip ///< Same ordinary textured semantics for independent atlas-cell strips.
+        TexturedStrip, ///< Same ordinary textured semantics for independent atlas-cell strips.
+        TexturedWorldColor ///< Colored textured triangles with projection/view/model/scale/alpha; multiplies sampled RGBA by vertex RGBA.
     };
 
     /** Immutable material recipe retaining a pipeline generation and copied custom defaults. */

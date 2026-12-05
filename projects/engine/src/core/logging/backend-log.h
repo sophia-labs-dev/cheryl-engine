@@ -2,6 +2,7 @@
 
 #include <core/logging/log.h>
 #include "osink.h"
+#include "record-buffer-internal.h"
 #include <cheryl/core/logging/compile-policy.h>
 #include <cheryl/core/logging/config.h>
 #include "backend-guard.h"
@@ -114,9 +115,10 @@ namespace CE::Logging {
 
         [[nodiscard]] static bool admits(const std::shared_ptr<spdlog::logger>& logger, const spdlog::level level) noexcept {
             return logger && level != spdlog::level::off && logger->should_log(level) &&
-                   std::any_of(logger->sinks().begin(), logger->sinks().end(), [level](const auto& sink) {
-                       return ::CE::Logging::Detail::sink_admits(sink, level);
-                   });
+                   (Detail::record_buffer_active() ||
+                    std::any_of(logger->sinks().begin(), logger->sinks().end(), [level](const auto& sink) {
+                        return ::CE::Logging::Detail::sink_admits(sink, level);
+                    }));
         }
 
     public:
@@ -126,8 +128,12 @@ namespace CE::Logging {
             const auto logger = m_logger.load();
             if (!admits(logger, level))
                 return;
-            if (trace && ::CE::Logging::Compile::enabled(::CE::Logging::Compile::TRACE_) && admits(logger, spdlog::level::trace))
-                logger->log(spdlog::level::trace, "{}", ::CE::Diagnostics::stack_trace());
+            if (trace && ::CE::Logging::Compile::enabled(::CE::Logging::Compile::TRACE_) && admits(logger, spdlog::level::trace)) {
+                const auto stack = ::CE::Diagnostics::stack_trace();
+                Detail::capture_record(Level::trace, category_name_, stack);
+                logger->log(spdlog::level::trace, "{}", stack);
+            }
+            Detail::capture_record(static_cast<Level>(level), category_name_, message);
             logger->log(level, "{}", message);
         }
 
@@ -223,8 +229,11 @@ namespace CE::Logging {
             if constexpr (::CE::Logging::Compile::enabled(::CE::Logging::Compile::TRACE_)) {
                 if (::CE::Logging::Detail::suppress_backend_emission())
                     return;
-                if (const auto logger = m_logger.load(); admits(logger, spdlog::level::trace))
-                    logger->log(spdlog::level::trace, "{}", ::CE::Diagnostics::stack_trace(addr0));
+                if (const auto logger = m_logger.load(); admits(logger, spdlog::level::trace)) {
+                    const auto stack = ::CE::Diagnostics::stack_trace(addr0);
+                    Detail::capture_record(Level::trace, category_name_, stack);
+                    logger->log(spdlog::level::trace, "{}", stack);
+                }
             }
         }
     };

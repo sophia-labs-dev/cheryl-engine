@@ -20,7 +20,7 @@ concurrency:
 jobs:
   versions:
     name: Maintain development and release versions
-    if: github.repository == 'cppcooper/cheryl-engine' && github.ref == 'refs/heads/develop'
+    if: github.repository == 'sophia-labs-dev/cheryl-engine' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

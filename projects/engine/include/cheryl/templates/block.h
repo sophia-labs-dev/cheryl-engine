@@ -23,7 +23,9 @@
  * @brief Legacy FATAL logging shorthand for the memory category; follows the underlying logging macro policy.
  */
 #define MFATAL() UFATAL(::CE::Logging::Categories::memory)
-#include <cemath.h>
+#include <math/pointers.h>
+#include <optional>
+#include "allocation-metrics.h"
 #include <internals/compile-time-logging.hpp>
 #include <core/logging/logger.h>
 #include <functional>
@@ -36,12 +38,37 @@
 #include <shared_mutex>
 #include <unordered_map>
 #include <mutex>
+#include <memory_resource>
 #include <cstdint>
 #include <type_traits>
+#include <cheryl/export.h>
 
 class Test_iManage;
 
 namespace CE::Memory {
+
+    namespace Detail {
+        // Compile-time probe seam for private, single-translation-unit slot types.
+        // Normal services have empty scopes and keep the explicit default resource.
+        enum class PoolStep {
+            Allocation,
+            Context,
+            Checkout,
+            Locks,
+            Reservation,
+            Backing,
+            Deallocation,
+            ReleaseContext,
+            Return,
+            Construction,
+            Destruction,
+            Count
+        };
+        template <class T> struct PoolProbe {
+            template <PoolStep> struct Scope {};
+            static std::pmr::memory_resource* metadata() noexcept { return std::pmr::new_delete_resource(); }
+        };
+    }
 
     /* Header: block.h
  *
@@ -81,10 +108,10 @@ namespace CE::Memory {
         using spointer = std::shared_ptr<T>;
         /** Optional range result; no value means no legal split/match. */
         using OBlock = std::optional<Block>;
-        spointer owner = {nullptr}; ///< Backing-allocation root owner shared by every split range.
-        spointer head = {nullptr}; ///< First element/byte, normally an alias retaining owner.
+        spointer owner = {nullptr};   ///< Backing-allocation root owner shared by every split range.
+        spointer head = {nullptr};    ///< First element/byte, normally an alias retaining owner.
         std::align_val_t alignment{}; ///< Known alignment of head, expressed in bytes; valid splitting requires nonzero bounds.
-        std::size_t length = 1; ///< Count of T objects, or bytes when T is void; not a constructed-object count.
+        std::size_t length = 1;       ///< Count of T objects, or bytes when T is void; not a constructed-object count.
         OBlock split_exactly(std::size_t idx);
         OBlock split_at(std::size_t idx);
         bool contains(void* p) const;
@@ -283,42 +310,91 @@ namespace CE::Memory::Ordering {
 
 namespace CE::Memory {
 
-    /**
- * Bookkeeping shared by managers of the same T: registry owns full allocations,
- * sections partitions split allocations, and pool records reusable ranges.
- * stale timestamps complete free owners; release queues them for culling.
- * A retained State keeps this bookkeeping alive after a manager facade dies.
- */
-    template <typename T> struct BlockManagement {
-        /** Monotonic source for whole-free-owner staleness. */
-        using clock = std::chrono::steady_clock;
-        /** Timestamp in the bookkeeping clock domain. */
-        using tpoint = std::chrono::time_point<clock>;
-
-        /** All pool, partition, and culling records retained for one T specialization. */
-        struct State {
+    namespace Detail {
+        /** Retained pool, partition and culling storage for one T domain. */
+        template <typename T> struct BlockDomainState {
+            using clock = std::chrono::steady_clock;
+            using tpoint = std::chrono::time_point<clock>;
+            Detail::ObservedMetadataResource metadata_;
             const ::CE::Diagnostics::DomainId domain = ::CE::Diagnostics::next_domain_id(); ///< Shared per-T bookkeeping identity.
-            std::tuple<std::shared_mutex, std::set<::CE::Memory::Block<T>, ::CE::Memory::Ordering::PoolOrder<T>>> pool; ///< Mutex and reusable free ranges.
-            std::tuple<std::shared_mutex, std::set<::CE::Memory::Block<T>, ::CE::Memory::Ordering::HeadOrder<T>>> sections; ///< Mutex and partition sections for split owners.
-            std::tuple<std::shared_mutex, std::set<::CE::Memory::Block<T>, ::CE::Memory::Ordering::RegistryOrder<T>>> registry; ///< Mutex and complete backing-allocation owners.
-            std::tuple<std::shared_mutex, std::unordered_map<::CE::Memory::Block<T>, tpoint>> stale; ///< Mutex and timestamps of complete free owners.
-            std::tuple<std::shared_mutex, std::set<::CE::Memory::Block<T>, ::CE::Memory::Ordering::RegistryOrder<T>>> release; ///< Mutex and complete owners queued for culling release.
+            using PoolRecords = std::pmr::set<Block<T>, Ordering::PoolOrder<T>>;
+            using SectionRecords = std::pmr::set<Block<T>, Ordering::HeadOrder<T>>;
+            using OwnerRecords = std::pmr::set<Block<T>, Ordering::RegistryOrder<T>>;
+            using StaleRecords = std::pmr::unordered_map<Block<T>, tpoint>;
+            std::tuple<std::shared_mutex, PoolRecords> pool;
+            std::tuple<std::shared_mutex, SectionRecords> sections;
+            std::tuple<std::shared_mutex, OwnerRecords> registry;
+            std::tuple<std::shared_mutex, StaleRecords> stale;
+            std::tuple<std::shared_mutex, OwnerRecords> release;
+            // A node_handle exposes allocator_type without allocator-aware move
+            // construction; wrap it so PMR vector does not inject an allocator.
+            template <class Node> struct ReturnNode {
+                Node node;
+                ReturnNode(Node&& value) noexcept
+                : node(std::move(value)) {}
+                ReturnNode(ReturnNode&&) = default;
+                ReturnNode& operator=(ReturnNode&&) = default;
+            };
+            // Empty preallocated nodes. No backing owner is retained in a spare.
+            // Checkout funds future whole/range returns before publishing storage.
+            std::pmr::vector<ReturnNode<typename PoolRecords::node_type>> pool_spares;
+            std::pmr::vector<ReturnNode<typename SectionRecords::node_type>> section_spares;
+            std::pmr::vector<ReturnNode<typename StaleRecords::node_type>> stale_spares;
+            std::size_t return_units = 0;
+
+            // The resource is metadata-only and must outlive this State. Normal
+            // Engine uses new_delete_resource explicitly, never global default PMR.
+            explicit BlockDomainState(std::pmr::memory_resource* metadata = Detail::PoolProbe<T>::metadata())
+            : metadata_(metadata),
+              pool(std::allocator_arg, std::pmr::polymorphic_allocator<>(&metadata_)),
+              sections(std::allocator_arg, std::pmr::polymorphic_allocator<>(&metadata_)),
+              registry(std::allocator_arg, std::pmr::polymorphic_allocator<>(&metadata_)),
+              stale(std::allocator_arg, std::pmr::polymorphic_allocator<>(&metadata_)),
+              release(std::allocator_arg, std::pmr::polymorphic_allocator<>(&metadata_)),
+              pool_spares(&metadata_),
+              section_spares(&metadata_),
+              stale_spares(&metadata_) {}
         };
 
+        // The Engine binary owns raw-byte state and its destruction code. These
+        // functions construct only storage; they must not enter a Manager facade.
+        [[nodiscard]] CE_API std::shared_ptr<BlockDomainState<void>> shared_byte_state();
+        [[nodiscard]] CE_API std::shared_ptr<BlockDomainState<void>> create_byte_state();
+    }
+
+    /** Default bookkeeping per T, or retained explicitly selected instance state.
+     * The void default is exported by Engine; typed defaults retain their existing
+     * specialization-local slot bookkeeping. Legacy static aliases use only the
+     * default state. Instance operations must use state_.
+     */
+    template <typename T> struct BlockManagement {
+        using State = Detail::BlockDomainState<T>;
+        using clock = typename State::clock;
+        using tpoint = typename State::tpoint;
+
         static std::shared_ptr<State> shared_state() {
-            static auto state = std::make_shared<State>();
-            return state;
+            if constexpr (std::is_void_v<T>) {
+                return Detail::shared_byte_state();
+            } else {
+                static auto state = std::allocate_shared<State>(Detail::ControlAllocator<State>{});
+                return state;
+            }
         }
 
         // Keep the established access points while making the storage's lifetime
-        // independent of the singleton facades that use it.
+        // independent of the singleton facades that use it. These legacy aliases
+        // describe the default domain only; instance operations use state_.
         inline static auto& pool = shared_state()->pool; ///< Legacy reference into retained shared state; obey its lock/invariants.
-        inline static auto& sections = shared_state()->sections; ///< Legacy partition reference; compound edits require transactions/quiescence.
+        inline static auto& sections =
+            shared_state()->sections; ///< Legacy partition reference; compound edits require transactions/quiescence.
         inline static auto& registry = shared_state()->registry; ///< Legacy backing-owner reference; not a separately owned domain.
-        inline static auto& stale = shared_state()->stale; ///< Legacy stale-time map reference protected by its mutex.
-        inline static auto& release = shared_state()->release; ///< Legacy pending-release reference protected by its mutex.
+        inline static auto& stale = shared_state()->stale;       ///< Legacy stale-time map reference protected by its mutex.
+        inline static auto& release = shared_state()->release;   ///< Legacy pending-release reference protected by its mutex.
+
+        BlockManagement() = default;
 
     protected:
+        explicit BlockManagement(std::shared_ptr<State> state) : state_(std::move(state)) {}
         std::shared_ptr<State> state_ = shared_state(); ///< Retained per-T collections independent of a manager facade's lifetime.
     };
 
@@ -361,6 +437,8 @@ namespace CE::Memory {
         void release_culled() override { ::CE::Memory::BlockTransactions<T>::release_culled(this->state_); }
 
     protected:
+        explicit AbstractBlockManager(std::shared_ptr<typename BlockManagement<T>::State> state)
+        : BlockManagement<T>(std::move(state)) {}
         template <typename Tuple> static std::shared_mutex& get_mutex(Tuple& tuple) { return std::get<0>(tuple); }
 
         template <typename... Tuples> static void read_lock(Tuples&... tuples) {
